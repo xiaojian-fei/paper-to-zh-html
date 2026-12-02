@@ -118,17 +118,32 @@ def inspect_pdf(pdf_path: Path, out_dir: Path, dpi: int = 180, skip_render: bool
         )
 
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")
-    (out_dir / "text.txt").write_text("\n".join(text_chunks), encoding="utf-8")
-    (out_dir / "line_assets.json").write_text(
+    text_out = out_dir / "text.txt"
+    text_out.write_text("\n".join(text_chunks), encoding="utf-8")
+    assets_out = out_dir / "line_assets.json"
+    assets_out.write_text(
         json.dumps({"figures": figures, "tables": tables, "others": others}, indent=2, ensure_ascii=False),
         encoding="utf-8",
     )
 
+    line_count = len(text_out.read_text("utf-8").splitlines())
     print(f"PDF: {pdf_path.name} ({len(doc)} pages)")
-    print(f"Written: {out_dir / 'text.txt'} ({sum(1 for _ in (out_dir / 'text.txt').read_text('utf-8').splitlines())} lines)")
+    print(f"Written: {text_out} ({line_count} lines)")
     print(f"Captions detected: figures={len(figures)}, tables={len(tables)}, others={len(others)}")
     if not skip_render:
         print(f"Page PNGs rendered at {dpi} DPI -> {pages_dir}")
+    return {
+        "pdf": str(pdf_path),
+        "page_count": len(doc),
+        "text_path": str(text_out),
+        "text_lines": line_count,
+        "summary_path": str(out_dir / "summary.json"),
+        "assets_path": str(assets_out),
+        "pages_dir": None if skip_render else str(pages_dir),
+        "figures_count": len(figures),
+        "tables_count": len(tables),
+        "others_count": len(others),
+    }
 
 
 def main() -> None:

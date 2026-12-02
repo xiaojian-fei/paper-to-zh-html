@@ -135,6 +135,7 @@ def extract_tables(pdf_path: Path, pages_spec: str, out_path: Path) -> None:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text("\n".join(lines_out), encoding="utf-8")
     print(f"Wrote {out_path} ({len(lines_out)} lines across {len(pnos)} pages)")
+    return {"out_path": str(out_path), "lines": len(lines_out), "pages": pnos}
 
 
 def extract_prompt_boxes(pdf_path: Path, pages_spec: str, cap_prefix: str, out_path: Path) -> None:
@@ -197,6 +198,7 @@ def extract_prompt_boxes(pdf_path: Path, pages_spec: str, cap_prefix: str, out_p
     out_path.write_text(json.dumps(boxes_out, indent=2, ensure_ascii=False), encoding="utf-8")
     errs = [k for k, v in boxes_out.items() if "error" in v]
     print(f"Extracted {len(boxes_out)} prompt boxes -> {out_path} (errors={errs})")
+    return {"out_path": str(out_path), "count": len(boxes_out), "errors": errs}
 
 
 def extract_references(
@@ -304,6 +306,7 @@ def extract_references(
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(clean, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"Extracted {len(clean)} clean reference entries -> {out_path}")
+    return {"out_path": str(out_path), "count": len(clean)}
 
 
 def main() -> None:

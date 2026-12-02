@@ -13,7 +13,15 @@ import subprocess
 import sys
 from html.parser import HTMLParser
 from pathlib import Path
-from PIL import Image
+
+try:
+    from . import require_pillow
+except ImportError:
+    from pathlib import Path as _P
+    import sys as _sys
+
+    _sys.path.insert(0, str(_P(__file__).resolve().parent))
+    from __init__ import require_pillow  # type: ignore
 
 CSP_EXPECTED = (
     "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
@@ -101,13 +109,13 @@ class AuditParser(HTMLParser):
             self.cur_script.append(data)
 
 
-def audit_file(
+def audit_report(
     html_path: Path,
     expect_tables: int = -1,
     expect_toggles: int = -1,
     expect_refs: int = -1,
     expect_unique_imgs: int = -1,
-) -> int:
+) -> tuple[int, dict]:
     text = html_path.read_text(encoding="utf-8")
     ap = AuditParser()
     ap.feed(text)
@@ -122,6 +130,7 @@ def audit_file(
     broken_anchors = [h for h in ap.hrefs if h.startswith("#") and h[1:] not in seen]
     ext_bad = [s[:80] for s in ap.imgs if not re.match(r"^data:image/(?:png|jpeg|webp|gif|svg\+xml);base64,", s)]
 
+    Image = require_pillow()
     bad_imgs: list[str] = []
     for u in set(ap.imgs):
         if u.startswith("data:image/svg"):
@@ -200,13 +209,47 @@ def audit_file(
     if expect_unique_imgs >= 0:
         checks.append((f"Expected {expect_unique_imgs} unique images, got {len(set(ap.imgs))}", len(set(ap.imgs)) == expect_unique_imgs))
 
+    failures = []
     for msg, cond in checks:
         if not cond:
             sys.stderr.write(f"FAIL: {msg}\n")
+            failures.append(msg)
             ok = False
 
     print("RESULT:", "PASS" if ok else "FAIL")
-    return 0 if ok else 1
+    report = {
+        "html_path": str(html_path),
+        "bytes": html_path.stat().st_size,
+        "result": "PASS" if ok else "FAIL",
+        "csp_present": csp_ok,
+        "duplicate_ids": dups,
+        "broken_anchors": broken_anchors,
+        "img_tags": len(ap.imgs),
+        "unique_imgs": len(set(ap.imgs)),
+        "external_media_bad": ext_bad,
+        "bad_imgs": bad_imgs,
+        "tables": len(ap.tables),
+        "bad_grid_tables": bad_tbls,
+        "orig_toggles": ap.orig_toggles,
+        "refs": ap.refs,
+        "stray_xml": ap.stray_tags,
+        "double_braces": dbl_braces,
+        "backslash_dollars": lit_bs_dollar,
+        "js_failures": js_failures,
+        "failures": failures,
+    }
+    return (0 if ok else 1), report
+
+
+def audit_file(
+    html_path: Path,
+    expect_tables: int = -1,
+    expect_toggles: int = -1,
+    expect_refs: int = -1,
+    expect_unique_imgs: int = -1,
+) -> int:
+    code, _ = audit_report(html_path, expect_tables, expect_toggles, expect_refs, expect_unique_imgs)
+    return code
 
 
 def main() -> None:

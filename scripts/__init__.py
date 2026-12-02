@@ -24,6 +24,23 @@ def require_pymupdf():
             raise SystemExit(2) from exc
 
 
+def require_pillow(with_draw: bool = False):
+    """Import and return PIL.Image (and optionally ImageDraw) with clear install guidance if absent."""
+    try:
+        Image = importlib.import_module("PIL.Image")
+        if with_draw:
+            ImageDraw = importlib.import_module("PIL.ImageDraw")
+            return Image, ImageDraw
+        return Image
+    except ImportError as exc:
+        sys.stderr.write(
+            "ERROR: Pillow ('pillow') is required for image verification and contact sheets.\n"
+            "Install with:  pip install pymupdf pillow\n"
+            "Or run via uv: uv run --with pymupdf --with pillow python3 <script.py> ...\n"
+        )
+        raise SystemExit(2) from exc
+
+
 def parse_page_spec(spec: str, max_pages: int) -> list[int]:
     """Parse 1-indexed page ranges like '1,3,5-8,12' into sorted unique page numbers."""
     pages: set[int] = set()

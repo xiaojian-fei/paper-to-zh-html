@@ -1,0 +1,9 @@
+{
+  "servers": {
+    "paper-to-zh-html": {
+      "type": "stdio",
+      "command": "python3",
+      "args": ["${workspaceFolder}/scripts/mcp_server.py"]
+    }
+  }
+}

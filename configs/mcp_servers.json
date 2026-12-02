@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "paper-to-zh-html": {
+      "command": "python3",
+      "args": ["/path/to/paper-to-zh-html/scripts/mcp_server.py"],
+      "env": {}
+    }
+  }
+}

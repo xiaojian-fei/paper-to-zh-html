@@ -4,3 +4,5 @@ __pycache__/
 work/
 tmp/
 *.egg-info/
+build/
+dist/

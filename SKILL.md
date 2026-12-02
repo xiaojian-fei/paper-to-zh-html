@@ -5,8 +5,9 @@ description: >-
   into a self-contained, offline, undergraduate-friendly Chinese HTML reading
   edition with accurately cropped embedded figures, styled data tables,
   collapsible original prompt boxes, hyperlinked references, and strict CSP
-  verification. Use when the user asks to dissect, translate, or build an offline
-  bilingual/Chinese HTML reading edition of a PDF paper.
+  verification. Works seamlessly across coding/agent harnesses (Claude Code,
+  OpenAI Codex CLI, Cursor, Gemini CLI, OpenCode, Antigravity) via CLI scripts
+  or the bundled stdio MCP server.
 ---
 
 # PDF Paper -> Offline Chinese HTML Reading Edition
@@ -18,54 +19,69 @@ Turn any academic PDF paper into a single-file, offline-safe (`data:image/...;ba
 - Visually audited figure crops embedded natively alongside crisp micro-icons and visual highlights (`bold`, `underline`, yellow highlights, muted zeros, `▲`/`▼` indicators).
 - Structured collapsible `.prompt-card` blocks for Appendix prompts/cases and auto-linked bibliography lists.
 
+## Dual Execution Modes (Cross-Harness Compatible)
+
+Every stage below works identically via **either**:
+
+1. **Direct CLI Scripts** (any harness with shell access), or
+2. **MCP Tools** (`scripts/mcp_server.py`, compatible with Claude Code, Codex CLI, Cursor, Gemini CLI, Antigravity, VS Code, or any stdio MCP host).
+
+| Stage | CLI Command | Equivalent MCP Tool |
+| :--- | :--- | :--- |
+| 1. Inspect PDF & Text | `python3 scripts/inspect_pdf.py --pdf ... --out ...` | `inspect_pdf`, `read_pdf_text_slice` |
+| 2. Styled Tables / Prompts / Refs | `python3 scripts/extract_tables_and_boxes.py {tables,prompts,refs} ...` | `extract_styled_tables`, `extract_prompt_boxes`, `extract_references` |
+| 3. Crop Figures & Contact Sheets | `python3 scripts/crop_and_verify_assets.py {auto,manifest} ...` | `crop_figures_auto`, `crop_from_manifest` |
+| 4. Assemble Offline HTML | Custom builder importing `scripts/html_theme.py` (starter: [assets/example_build_skeleton.py](./assets/example_build_skeleton.py)) | `build_html_from_json` |
+| 5. QA Validation Gate | `python3 scripts/audit_html.py --html ...` | `audit_html` |
+
 ## Prerequisites
 
 Scripts require `pymupdf` and `pillow` (plus `node` optional for inline JavaScript syntax checks):
 
 ```bash
 pip install -r ./requirements.txt
-# or without polluting system Python:
-uv run --with pymupdf --with pillow python3 <script.py> ...
+# or isolated without polluting system Python:
+uvx --from git+https://github.com/xiaojian-fei/paper-to-zh-html paper-to-zh-html-mcp
 ```
 
 ## Five-Step Workflow
 
 ### Step 1: Structural & Text Extraction
 
-Run [inspect_pdf.py](./scripts/inspect_pdf.py) to dump full paged text (`text.txt`), outline metadata (`summary.json`), line-level Figure/Table/Box coordinates (`line_assets.json`), and preview page PNGs:
+Run `inspect_pdf` to dump full paged text (`text.txt`), outline metadata (`summary.json`), line-level Figure/Table/Box coordinates (`line_assets.json`), and preview page PNGs:
 
 ```bash
 python3 ./scripts/inspect_pdf.py --pdf /path/to/paper.pdf --out /tmp/paper_work --dpi 180
 ```
 
-Read the complete paper systematically (e.g., `100`-line slices of `text.txt` in parallel batches) to map every section, footnote, equation, table, figure, and appendix before writing prose.
+Read the complete paper systematically in manageable slices (e.g., 100–200 lines at a time via file-read tools or `read_pdf_text_slice`) to map every section, footnote, equation, table, figure, and appendix before writing prose.
 
 ### Step 2: Tables, Prompt Boxes, and References Extraction
 
-Raw `get_text()` drops table underlines, pastel highlight boxes, muted zero colors, vector delta triangles (`▲`/`▼`), and vector status badges (`✓`/`✗`/`⏱`). Use [extract_tables_and_boxes.py](./scripts/extract_tables_and_boxes.py) on pages that contain styled tables, prompt boxes, or bibliography pages:
+Raw `pdftotext` / `get_text()` drops table underlines, pastel highlight boxes, muted zero colors, vector delta triangles (`▲`/`▼`), and vector status badges (`✓`/`✗`/`⏱`). Run `extract_tables_and_boxes.py` (or the corresponding MCP tools) on pages containing styled tables, bordered prompt boxes, or bibliography entries:
 
 ```bash
-# Extract styled table rows (B, U, HL, ~, ▲/▼, ✓/✗/⏱)
+# Styled table rows (B, U, HL, ~, ▲/▼, ✓/✗/⏱)
 python3 ./scripts/extract_tables_and_boxes.py tables --pdf /path/to/paper.pdf --pages 4-12,21-27 --out /tmp/paper_work/tables_exact.txt
 
-# Extract bordered Appendix prompt boxes (e.g. "Figure H." or "Box ")
+# Bordered Appendix prompt boxes (e.g. "Figure H." or "Box ")
 python3 ./scripts/extract_tables_and_boxes.py prompts --pdf /path/to/paper.pdf --pages 84-95 --prefix "Figure H." --out /tmp/paper_work/prompts.json
 
-# Extract hanging-indented References with clickable PDF URIs
+# Hanging-indented 1-col or 2-col References with clickable PDF URIs
 python3 ./scripts/extract_tables_and_boxes.py refs --pdf /path/to/paper.pdf --start-page 24 --end-page 34 --out /tmp/paper_work/refs.json
 ```
 
-See [references/prompt-cards-and-refs.md](./references/prompt-cards-and-refs.md) for escaping and rendering rules.
+See [references/prompt-cards-and-refs.md](./references/prompt-cards-and-refs.md) for XML escaping and rendering rules.
 
-### Step 3: Crop Figures & Inspect Contact Sheets
+### Step 3: Crop Figures & Visually Inspect Contact Sheets
 
-Run heuristic multi-column figure cropping + verification contact sheet generation with [crop_and_verify_assets.py](./scripts/crop_and_verify_assets.py):
+Run heuristic multi-column figure cropping + verification contact sheet generation (`crop_figures_auto` or CLI):
 
 ```bash
 python3 ./scripts/crop_and_verify_assets.py auto --pdf /path/to/paper.pdf --assets /tmp/paper_work/line_assets.json --out /tmp/paper_work/figs --dpi 220
 ```
 
-Inspect every `_verify_sheet_*.png` visually using `read_file`. **Never skip visual verification:** check for clipped axis labels, cropped `(a)/(b)` subcaptions, or leaked body prose lines above figures. Adjust any imperfect boxes inside `figs/crop_manifest.json` (and add bespoke icon/sub-panel rects if needed), then re-run:
+Open and visually inspect **every** `_verify_sheet_*.png` using your harness's image/file viewer (or pass `include_contact_sheet_images=true` when calling the MCP tool on multimodal hosts). **Never skip visual verification:** check for clipped axis labels, cropped `(a)/(b)` subcaptions, or leaked body prose lines above figures. Adjust any imperfect boxes inside `figs/crop_manifest.json` (and add bespoke icon/sub-panel rects if needed), then re-run `crop_from_manifest`:
 
 ```bash
 python3 ./scripts/crop_and_verify_assets.py manifest --pdf /path/to/paper.pdf --manifest /tmp/paper_work/figs/crop_manifest.json --out /tmp/paper_work/figs
@@ -73,20 +89,20 @@ python3 ./scripts/crop_and_verify_assets.py manifest --pdf /path/to/paper.pdf --
 
 Re-check the regenerated contact sheets until every crop is clean. Detailed cropping rules live in [references/layout-and-cropping.md](./references/layout-and-cropping.md).
 
-### Step 4: Build Modular Bilingual HTML Generator
+### Step 4: Build Modular Bilingual HTML Edition
 
-Copy [assets/example_build_skeleton.py](./assets/example_build_skeleton.py) as your starter script, importing shared components from [html_theme.py](./scripts/html_theme.py). Keep translation complete and faithful, and add plain-Mandarin explanation boxes following [references/pedagogy-and-translation.md](./references/pedagogy-and-translation.md).
+For standard structured builds, prepare a JSON spec and invoke `build_html_from_json`. For dense long papers (30+ tables, multi-panel showcases, complex custom layouts), copy [assets/example_build_skeleton.py](./assets/example_build_skeleton.py) and import helpers directly from [scripts/html_theme.py](./scripts/html_theme.py). Follow [references/pedagogy-and-translation.md](./references/pedagogy-and-translation.md).
 
 Key engineering rules:
 
 - Always embed figures inside `<div class="fig-frame">` with `#ffffff` background so dark-mode toggle never turns black ink invisible.
 - Escape agent trace XML tags (`<thoughts>`, `<action>`, `<think>`, `<execution-feedback>`) via `html.escape()` inside `<pre class="orig-pre">`.
 - Avoid unescaped double braces `{{` outside explicit JSON snippets and write literal dollar prices cleanly (e.g., `$14.99`, not `\$14.99`).
-- Split massive papers (>40 pages) into three clean Python modules (`part1_tables.py`, `part2_prompts.py`, `build_html.py`) before generating the final HTML.
+- Split massive papers (>40 pages) into modular Python builders (`part1_tables.py`, `part2_prompts.py`, `build_html.py`).
 
 ### Step 5: Automated QA Validation
 
-Run [audit_html.py](./scripts/audit_html.py) against the finished HTML output:
+Run `audit_html` (CLI or MCP tool) against the finished HTML output:
 
 ```bash
 python3 ./scripts/audit_html.py --html /path/to/OUTPUT_ZH.html --expect-tables <N> --expect-toggles <K> --expect-refs <R>

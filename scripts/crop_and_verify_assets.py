@@ -8,20 +8,20 @@ import argparse
 import json
 import re
 from pathlib import Path
-from PIL import Image, ImageDraw
 
 try:
-    from . import require_pymupdf, load_json_or_die
+    from . import require_pymupdf, require_pillow, load_json_or_die
 except ImportError:
     from pathlib import Path as _P
     import sys as _sys
 
     _sys.path.insert(0, str(_P(__file__).resolve().parent))
-    from __init__ import require_pymupdf, load_json_or_die  # type: ignore
+    from __init__ import require_pymupdf, require_pillow, load_json_or_die  # type: ignore
 
 
 def build_contact_sheets(items: list[tuple[str, Path]], out_dir: Path, per_sheet: int = 10, cols: int = 2) -> list[Path]:
-    """Tile cropped images with resolution/size labels onto verification sheets for rapid read_file visual QA."""
+    """Tile cropped images with resolution/size labels onto verification sheets for rapid visual QA."""
+    Image, ImageDraw = require_pillow(with_draw=True)
     cell_w, cell_h = 900, 560
     sheets: list[Path] = []
     for si in range(0, len(items), per_sheet):
@@ -159,11 +159,20 @@ def run_auto_crop(
 
     (out_dir / "crop_manifest.json").write_text(json.dumps(manifest_out, indent=2), encoding="utf-8")
     sheets = build_contact_sheets(sheets_items, out_dir)
-    print(f"Total PNG MB: {sum(m['bytes'] for m in figs_meta) / (1024 * 1024):.2f} | Contact sheets: {[str(s) for s in sheets]}")
+    total_bytes = sum(m["bytes"] for m in figs_meta)
+    print(f"Total PNG MB: {total_bytes / (1024 * 1024):.2f} | Contact sheets: {[str(s) for s in sheets]}")
+    return {
+        "out_dir": str(out_dir),
+        "manifest_path": str(out_dir / "crop_manifest.json"),
+        "cropped_count": len(figs_meta),
+        "total_bytes": total_bytes,
+        "contact_sheets": [str(s) for s in sheets],
+    }
 
 
-def run_manifest_crop(pdf_path: Path, manifest_path: Path, out_dir: Path) -> None:
+def run_manifest_crop(pdf_path: Path, manifest_path: Path, out_dir: Path) -> dict:
     pymupdf = require_pymupdf()
+    Image = require_pillow()
     doc = pymupdf.open(pdf_path)
     specs = load_json_or_die(manifest_path)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -191,6 +200,12 @@ def run_manifest_crop(pdf_path: Path, manifest_path: Path, out_dir: Path) -> Non
 
     sheets = build_contact_sheets(items, out_dir)
     print(f"Total PNG bytes: {total_bytes:,} | Contact sheets: {[str(s) for s in sheets]}")
+    return {
+        "out_dir": str(out_dir),
+        "cropped_count": len(items),
+        "total_bytes": total_bytes,
+        "contact_sheets": [str(s) for s in sheets],
+    }
 
 
 def main() -> None:

@@ -1,0 +1,7 @@
+# Copy into ~/.codex/config.toml (OpenAI Codex CLI)
+[mcp_servers.paper-to-zh-html]
+command = "python3"
+args = ["/path/to/paper-to-zh-html/scripts/mcp_server.py"]
+# Or run isolated via uvx directly from GitHub:
+# command = "uvx"
+# args = ["--from", "git+https://github.com/xiaojian-fei/paper-to-zh-html", "paper-to-zh-html-mcp"]
