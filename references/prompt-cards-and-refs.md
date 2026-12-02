@@ -6,9 +6,9 @@
 
 1. 使用 `extract_tables_and_boxes.py prompts --prefix "Figure H." ...` 自动定位紧邻标题框上方的封闭边框，导出保留缩进与换行的 JSON；
 2. 每条提示渲染为 `.prompt-card`（参见 `scripts/html_theme.py` 中的 `prompt_card_html`）：
-   - **顶部标题栏**：编号 + 中英双语名 + 右侧条件/角色标签胶囊（如 `互斥 · Always Included / Defuser Only / Expert Only`）；
-   - **上方摘要区**：用中文逐条提炼该模块生效条件、关键规则与防错禁令（例如：禁泄 SoM 标记、禁止用列表符号、防提前宣布胜利）；
-   - **下方折叠原件区**：`<details class="orig-toggle">` 内嵌逐字英文原文 `<pre class="orig-pre">`，确保全量不丢一字，同时主阅读流紧凑清晰；顶部工具栏 `#toggle-orig` 按钮一键切换所有原件开合。
+   - **顶部标题栏**：编号 + 目标语/双语标题 + 右侧条件/角色标签胶囊（如 `互斥 · Always Included / Defuser Only / Expert Only`）；
+   - **上方摘要区**：用目标语言逐条提炼该模块生效条件、关键规则与防错禁令（例如：禁泄 SoM 标记、禁止用列表符号、防提前宣布胜利）；
+   - **下方折叠原件区**：`<details class="orig-toggle">` 内嵌逐字原始语言文本 `<pre class="orig-pre">`，确保全量不丢一字，同时主阅读流紧凑清晰；顶部工具栏 `#toggle-orig` 按钮一键切换所有原件开合（通过 `target_lang` / `ui_labels` 自动本地化按钮文字）。
 
 ## 2. 防 HTML 标签误解析警告
 

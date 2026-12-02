@@ -50,9 +50,14 @@ class AuditParser(HTMLParser):
         self.pre_depth = 0
         self.code_depth = 0
         self.stray_tags: list[str] = []
+        self.html_lang: str = ""
+        self.html_dir: str = ""
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         ad = dict(attrs)
+        if tag == "html":
+            self.html_lang = ad.get("lang") or ""
+            self.html_dir = ad.get("dir") or ""
         if "id" in ad and ad["id"] is not None:
             self.ids.append(ad["id"])
         if tag == "a" and ad.get("href"):
@@ -181,7 +186,7 @@ def audit_report(
         print("WARN: 'node' not found on PATH; skipping JS syntax check.")
 
     print(f"AUDIT: {html_path} ({html_path.stat().st_size:,} bytes)")
-    print(f"  CSP_PRESENT={csp_ok} DUPLICATES={dups} BROKEN_ANCHORS={broken_anchors}")
+    print(f"  LANG={ap.html_lang or 'UNSET'} DIR={ap.html_dir or 'ltr'} CSP_PRESENT={csp_ok} DUPLICATES={dups} BROKEN_ANCHORS={broken_anchors}")
     print(f"  IMG_TAGS={len(ap.imgs)} UNIQUE_IMGS={len(set(ap.imgs))} EXT_BAD={ext_bad} BAD_IMGS={bad_imgs}")
     print(f"  TABLES={len(ap.tables)} BAD_GRID_TABLES={bad_tbls}")
     print(f"  ORIG_TOGGLES={ap.orig_toggles} REFS={ap.refs} STRAY_XML={ap.stray_tags}")
@@ -221,6 +226,8 @@ def audit_report(
         "html_path": str(html_path),
         "bytes": html_path.stat().st_size,
         "result": "PASS" if ok else "FAIL",
+        "html_lang": ap.html_lang,
+        "html_dir": ap.html_dir or "ltr",
         "csp_present": csp_ok,
         "duplicate_ids": dups,
         "broken_anchors": broken_anchors,

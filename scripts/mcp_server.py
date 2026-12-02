@@ -31,6 +31,7 @@ if __package__:
         load_b64_dir,
         prompt_card_html,
         render_document,
+        resolve_ui_strings,
     )
     from .inspect_pdf import inspect_pdf
 else:
@@ -47,6 +48,7 @@ else:
         load_b64_dir,
         prompt_card_html,
         render_document,
+        resolve_ui_strings,
     )
     from scripts.inspect_pdf import inspect_pdf
 
@@ -154,10 +156,17 @@ def _tool_crop_from_manifest(args: dict[str, Any]) -> dict[str, Any]:
 
 
 def _tool_build_html_from_json(args: dict[str, Any]) -> dict[str, Any]:
-    """Assemble a standalone CSP-safe offline Chinese HTML reading edition from a structured JSON spec."""
+    """Assemble a standalone CSP-safe offline reading edition HTML from a structured JSON spec in any target language."""
     spec_path = Path(args["spec_path"]).expanduser().resolve()
     out_html = Path(args["out_html"]).expanduser().resolve()
     spec = load_json_or_die(spec_path)
+
+    target_lang = str(args.get("target_lang") or spec.get("target_lang") or "zh-CN")
+    raw_labels = dict(spec.get("ui_labels") or {})
+    if isinstance(args.get("ui_labels"), dict):
+        raw_labels.update(args["ui_labels"])
+    ui_labels = raw_labels or None
+    ui = resolve_ui_strings(target_lang, ui_labels)
 
     figs_dir = Path(spec["figs_dir"]).expanduser().resolve() if spec.get("figs_dir") else None
     b64 = load_b64_dir(figs_dir) if figs_dir and figs_dir.exists() else {}
@@ -168,11 +177,13 @@ def _tool_build_html_from_json(args: dict[str, Any]) -> dict[str, Any]:
     hero = spec.get("hero", {})
     if hero:
         badges = "".join(f'<span class="badge">{b}</span>' for b in hero.get("badges", []))
+        title_main = hero.get("title_target") or hero.get("title_zh") or spec.get("title", "")
+        title_orig = hero.get("title_orig") or hero.get("title_en", "")
         section_blocks.append(
             f'<header class="paper-hero" id="top">\n'
             f'  <div class="badges">{badges}</div>\n'
-            f'  <h1 class="paper-title-zh">{hero.get("title_zh", spec.get("title", ""))}</h1>\n'
-            f'  <div class="paper-title-en">{hero.get("title_en", "")}</div>\n'
+            f'  <h1 class="paper-title-zh">{title_main}</h1>\n'
+            f'  <div class="paper-title-en">{title_orig}</div>\n'
             f'  <div class="authors">{hero.get("authors_html", "")}</div>\n'
             f'</header>'
         )
@@ -195,8 +206,10 @@ def _tool_build_html_from_json(args: dict[str, Any]) -> dict[str, Any]:
             if btype == "html":
                 body_parts.append(blk["content"])
             elif btype == "figure" and blk.get("key") in b64:
+                cap_html = blk.get("caption") or blk.get("caption_zh", "")
+                glo_html = blk.get("glossary") or blk.get("glossary_zh", "")
                 body_parts.append(
-                    fig_html(b64, blk["key"], blk["fid"], blk["caption_zh"], blk.get("glossary_zh", ""), blk.get("max_w", "100%"))
+                    fig_html(b64, blk["key"], blk["fid"], cap_html, glo_html, blk.get("max_w", "100%"))
                 )
             elif btype == "eq":
                 body_parts.append(eq_row(blk["formula_html"], blk["num"]))
@@ -208,9 +221,12 @@ def _tool_build_html_from_json(args: dict[str, Any]) -> dict[str, Any]:
     if refs_json and refs_json.exists():
         refs_list = load_json_or_die(refs_json)
         refs_count = len(refs_list)
-        toc_items.append(f'  <li><a href="#sec-refs">参考文献 ({refs_count}篇)</a></li>')
+        refs_toc = ui["refs_toc_label"].format(count=refs_count)
+        refs_sec = ui["refs_sec_title"]
+        toc_items.append(f'  <li><a href="#sec-refs">{refs_toc}</a></li>')
         section_blocks.append(
-            f'<section class="sec" id="sec-refs"><h2 class="sec-h">参考文献 (References)</h2>{build_references_html(refs_list)}</section>'
+            f'<section class="sec" id="sec-refs"><h2 class="sec-h">{refs_sec}</h2>'
+            f'{build_references_html(refs_list, target_lang=target_lang, ui_labels=ui_labels)}</section>'
         )
 
     prompts_json = Path(spec["prompts_json"]).expanduser().resolve() if spec.get("prompts_json") else None
@@ -228,29 +244,35 @@ def _tool_build_html_from_json(args: dict[str, Any]) -> dict[str, Any]:
             cards.append(
                 prompt_card_html(
                     pid=pid,
-                    title_zh=meta.get("title_zh", k),
+                    title_zh=meta.get("title") or meta.get("title_zh", k),
                     badge=meta.get("badge", f"p.{entry.get('page', '?')}"),
-                    summary_zh=meta.get("summary_zh", ""),
+                    summary_zh=meta.get("summary") or meta.get("summary_zh", ""),
                     orig_text=entry.get("text", ""),
                     orig_cap=entry.get("caption", k),
+                    target_lang=target_lang,
+                    ui_labels=ui_labels,
                 )
             )
         if cards:
-            toc_items.append(f'  <li><a href="#sec-prompts">系统提示模板 ({prompt_count})</a></li>')
+            prompts_toc = ui["prompts_toc_label"].format(count=prompt_count)
+            prompts_sec = ui["prompts_sec_title"]
+            toc_items.append(f'  <li><a href="#sec-prompts">{prompts_toc}</a></li>')
             section_blocks.append(
-                f'<section class="sec" id="sec-prompts"><h2 class="sec-h">附录：模块化系统提示模板</h2>{"".join(cards)}</section>'
+                f'<section class="sec" id="sec-prompts"><h2 class="sec-h">{prompts_sec}</h2>{"".join(cards)}</section>'
             )
 
     toc_items.append("</ul>")
     final_html = render_document(
-        title=spec.get("title", "论文中文精读版"),
-        brand=spec.get("brand", "Paper ZH Reader"),
-        subtitle=spec.get("subtitle", "完整离线精读版"),
+        title=spec.get("title", ui["default_title"]),
+        brand=spec.get("brand", ui["default_brand"]),
+        subtitle=spec.get("subtitle", ui["default_subtitle"]),
         toc_html="\n".join(toc_items),
         sections_html="\n".join(section_blocks),
         storage_prefix=spec.get("storage_prefix", "paper"),
         orig_count=prompt_count,
         extra_css=spec.get("extra_css", ""),
+        target_lang=target_lang,
+        ui_labels=ui_labels,
     )
     out_html.parent.mkdir(parents=True, exist_ok=True)
     out_html.write_text(final_html, encoding="utf-8")
@@ -386,12 +408,14 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "build_html_from_json",
-        "description": "Assemble a self-contained, CSP-protected offline Chinese HTML reading edition from a structured JSON spec reusing html_theme.py.",
+        "description": "Assemble a self-contained, CSP-protected offline interactive HTML reading edition (in Chinese or any target_lang) from a structured JSON spec reusing html_theme.py.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "spec_path": {"type": "string", "description": "JSON build spec with hero, toc, sections, figs_dir, refs_json, prompts_json"},
+                "spec_path": {"type": "string", "description": "JSON build spec with hero, toc, sections, figs_dir, refs_json, prompts_json, optional target_lang & ui_labels"},
                 "out_html": {"type": "string", "description": "Destination .html file path"},
+                "target_lang": {"type": "string", "default": "zh-CN", "description": "Target BCP-47 language tag (e.g. zh-CN, en, ja, ko, fr, de, es, pt, ru, ar)"},
+                "ui_labels": {"type": "object", "description": "Optional custom overrides for UI button/section labels"},
             },
             "required": ["spec_path", "out_html"],
         },
@@ -491,10 +515,11 @@ def _handle_request(req: dict[str, Any]) -> dict[str, Any] | None:
                 "prompts": [
                     {
                         "name": "paper_to_zh_html_workflow",
-                        "description": "Guided 5-stage workflow to turn a PDF paper into an offline Chinese HTML reading edition.",
+                        "description": "Guided 5-stage workflow to turn a PDF paper into an offline interactive HTML reading edition in any target language (default zh-CN).",
                         "arguments": [
                             {"name": "pdf_path", "description": "Path to input PDF paper", "required": True},
                             {"name": "out_html", "description": "Output .html file path", "required": True},
+                            {"name": "target_lang", "description": "Target BCP-47 language tag (default zh-CN; e.g. en, ja, ko, fr, de, es)", "required": False},
                         ],
                     }
                 ]
@@ -505,16 +530,17 @@ def _handle_request(req: dict[str, Any]) -> dict[str, Any] | None:
                 return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": f"Unknown prompt: {pname}"}}
             pargs = params.get("arguments") or {}
             pdf_p = pargs.get("pdf_path", "/path/to/paper.pdf")
-            out_h = pargs.get("out_html", "/path/to/PAPER_ZH.html")
+            out_h = pargs.get("out_html", "/path/to/PAPER_OUT.html")
+            tlang = pargs.get("target_lang", "zh-CN")
             msg = (
-                f"Follow paper-to-zh-html 5-stage workflow for `{pdf_p}` -> `{out_h}`:\n"
+                f"Follow paper-to-zh-html 5-stage workflow for `{pdf_p}` -> `{out_h}` (target_lang={tlang}):\n"
                 f"1. Call inspect_pdf(pdf_path='{pdf_p}', out_dir='/tmp/paper_work')\n"
                 f"2. Read slices via read_pdf_text_slice, and call extract_styled_tables / extract_prompt_boxes / extract_references\n"
                 f"3. Call crop_figures_auto, visually inspect all _verify_sheet_*.png images, refine crop_manifest.json via crop_from_manifest if needed\n"
-                f"4. Build faithful Chinese HTML + undergraduate teaching notes via build_html_from_json (or scripts/html_theme.py)\n"
+                f"4. Build faithful HTML + learner-friendly teaching notes in '{tlang}' via build_html_from_json(target_lang='{tlang}') or scripts/html_theme.py\n"
                 f"5. Run audit_html(html_path='{out_h}') and ensure RESULT=PASS."
             )
-            result = {"description": "5-stage PDF -> Chinese HTML workflow", "messages": [{"role": "user", "content": {"type": "text", "text": msg}}]}
+            result = {"description": "5-stage PDF -> Interactive HTML workflow", "messages": [{"role": "user", "content": {"type": "text", "text": msg}}]}
         elif method == "resources/list":
             result = {
                 "resources": [

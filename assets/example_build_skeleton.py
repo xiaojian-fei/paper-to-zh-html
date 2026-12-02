@@ -23,6 +23,7 @@ from scripts.html_theme import (
 
 
 def main() -> None:
+    target_lang = "zh-CN"  # Supports "zh-CN" (default), "en", "ja", "ko", "fr", "de", "es", "pt", "ru", "ar", etc.
     figs_dir = Path("/tmp/paper_work/figs")
     refs_json = Path("/tmp/paper_work/refs.json")
     prompts_json = Path("/tmp/paper_work/prompts.json")
@@ -53,6 +54,7 @@ def main() -> None:
             summary_zh="此处提炼该系统提示的作用、适用角色与关键约束。",
             orig_text=v.get("text", ""),
             orig_cap=v.get("caption", k),
+            target_lang=target_lang,
         )
         for k, v in prompts.items()
     )
@@ -79,7 +81,7 @@ def main() -> None:
 
 <section class="sec" id="sec-refs">
   <h2 class="sec-h">参考文献 (References)</h2>
-  {build_references_html(refs)}
+  {build_references_html(refs, target_lang=target_lang)}
 </section>
 
 <section class="sec" id="sec-app">
@@ -96,6 +98,7 @@ def main() -> None:
         sections_html=sections_html,
         storage_prefix="paper_demo",
         orig_count=len(prompts),
+        target_lang=target_lang,
     )
     out_html.write_text(final_html, encoding="utf-8")
     print(f"Wrote {out_html} ({out_html.stat().st_size:,} bytes)")

@@ -1,7 +1,7 @@
 # paper-to-zh-html
 
-> **Cross-Harness Agent Skill & MCP Server: Turn academic PDFs into self-contained, offline, undergraduate-friendly Chinese HTML reading editions.**  
-> **跨平台 Agent Skill & MCP Server：将任意学术论文 PDF 拆解、精译并重构为自包含离线交互式中文精读 HTML。**
+> **Cross-Harness Agent Skill & MCP Server: Turn academic PDFs into self-contained, offline, learner-friendly HTML reading editions in Chinese (default) or any target language.**  
+> **跨平台 Agent Skill & MCP Server：将任意学术论文 PDF 拆解、精译或导读重构为自包含离线交互式精读 HTML（默认中文，支持任意目标语言与同语言交互式精读版）。**
 
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](#prerequisites)
 [![MCP 1.0 Compatible](https://img.shields.io/badge/MCP-stdio%20JSON--RPC%202.0-purple.svg)](#mcp-server-setup-cross-harness)
@@ -19,10 +19,10 @@ This repository packages BOTH:
 ## Capabilities (5-Stage Pipeline)
 
 1. **`inspect_pdf` / `read_pdf_text_slice`**: Dump paged text, outline ToC, hyperlinks, column-classified Figure/Table/Box captions (`line_assets.json`), and preview PNGs.
-2. **`extract_styled_tables` / `extract_prompt_boxes` / `extract_references`**: Recover vector details that plain `pdftotext` loses—table underlines (`U`), highlight fills (`HL`), muted zeros (`~`), arrows (`▲`/`▼`), outcome icons (`✓`/`✗`/`⏱`), bordered prompt boxes with preserved indentation, and 1-col/2-col hanging-indented hyperlinked bibliography entries.
+2. **`extract_styled_tables` / `extract_prompt_boxes` / `extract_references`**: Recover vector details that plain `pdftotext` loses—table underlines (`U`), highlight fills (`HL`), muted zeros (`~`), arrows (`▲`/`▼`), outcome icons (`✓`/`✗`/`⏱`), bordered prompt boxes with preserved indentation, and 1-col/2-col hanging-indented hyperlinked bibliography entries (with multilingual References/Appendix heading recognition).
 3. **`crop_figures_auto` / `crop_from_manifest`**: Auto-crop figures above captions within column prose ceilings and tile all crops onto `_verify_sheet_*.png` contact sheets for fast visual QA.
-4. **`html_theme.py` / `build_html_from_json`**: Shared light/dark/print CSS, sticky collapsible sidebar TOC, global prompt-toggle (`#toggle-orig`), base64-only `<img>` inside white-backed `.fig-frame` cards, strict CSP (`default-src 'none'; ... img-src data:`), and beginner `.note` / `.fig-glossary` boxes.
-5. **`audit_html`**: Automated QA gate verifying CSP, duplicate IDs, internal `#anchor` links, base64-only images + PIL decode verification, rectangular `colspan`×`rowspan` check on every `<table>`, unescaped XML tags, stray braces/`\$`, and JS syntax via `node --check`.
+4. **`html_theme.py` / `build_html_from_json` (Multi-Language Ready)**: Shared light/dark/print CSS, sticky collapsible sidebar TOC, global prompt-toggle (`#toggle-orig`), base64-only `<img>` inside white-backed `.fig-frame` cards, strict CSP (`default-src 'none'; ... img-src data:`), and beginner `.note` / `.fig-glossary` boxes. Defaults to **Simplified Chinese (`zh-CN`)** for full backward compatibility, and supports **`target_lang`** (`zh-CN`, `zh-TW`, `en`, `ja`, `ko`, `fr`, `de`, `es`, `pt`, `ru`, `ar` with automatic `dir="rtl"`, plus custom `ui_labels` overrides for any language—including turning dense English PDFs into same-language `en` interactive reading editions!).
+5. **`audit_html`**: Automated QA gate verifying `<html lang>`, CSP, duplicate IDs, internal `#anchor` links, base64-only images + PIL decode verification, rectangular `colspan`×`rowspan` check on every `<table>`, unescaped XML tags, stray braces/`\$`, and JS syntax via `node --check`.
 
 ---
 

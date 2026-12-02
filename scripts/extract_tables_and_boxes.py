@@ -201,6 +201,14 @@ def extract_prompt_boxes(pdf_path: Path, pages_spec: str, cap_prefix: str, out_p
     return {"out_path": str(out_path), "count": len(boxes_out), "errors": errs}
 
 
+REF_HEADING_RE = re.compile(
+    r"^(?:\d+(?:\.\d+)*\.?\s*)?(?:References|Bibliography|参考文献|參考文獻|참고문헌|Références|Bibliographie|Literaturverzeichnis|Referencias|Referências|Список литературы|المراجع)$"
+)
+APPENDIX_HEADING_RE = re.compile(
+    r"^(?:Appendix(?:\s+[A-Z]\b.*)?|附录(?:\s*[A-Z0-9].*)?|附錄(?:\s*[A-Z0-9].*)?|付録(?:\s*[A-Z0-9].*)?|부록(?:\s*[A-Z0-9].*)?|Annexe(?:\s+[A-Z]\b.*)?|Anhang(?:\s+[A-Z]\b.*)?|Apéndice(?:\s+[A-Z]\b.*)?|Apêndice(?:\s+[A-Z]\b.*)?)$"
+)
+
+
 def extract_references(
     pdf_path: Path, start_page: int, end_page: int, out_path: Path, indent_threshold: float = 0.0
 ) -> None:
@@ -218,7 +226,7 @@ def extract_references(
             if b.get("type") == 0:
                 for ln in b.get("lines", []):
                     t = "".join(s.get("text", "") for s in ln.get("spans", [])).strip()
-                    if t in ("References", "Bibliography"):
+                    if REF_HEADING_RE.match(t):
                         has_ref_heading = True
                         break
 
@@ -255,14 +263,14 @@ def extract_references(
         for bucket in col_buckets:
             if not bucket or stop_after_page:
                 continue
-            ref_xs = [r.x0 for r, t in bucket if t not in ("References", "Bibliography", "Appendix")]
+            ref_xs = [r.x0 for r, t in bucket if not REF_HEADING_RE.match(t) and not APPENDIX_HEADING_RE.match(t)]
             thresh = indent_threshold if indent_threshold > 0 else ((min(ref_xs) if ref_xs else 70.0) + 4.5)
 
             for r, txt in bucket:
-                if txt in ("References", "Bibliography"):
+                if REF_HEADING_RE.match(txt):
                     started = True
                     continue
-                if txt == "Appendix" or re.match(r"^Appendix\s+[A-Z]\b", txt):
+                if APPENDIX_HEADING_RE.match(txt):
                     if started:
                         stop_after_page = True
                         break

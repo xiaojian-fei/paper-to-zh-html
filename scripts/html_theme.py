@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 import html
+import json
 import re
 from pathlib import Path
 
@@ -57,7 +58,7 @@ CSS = r""":root {
 html { scroll-behavior: smooth; }
 body {
   margin: 0;
-  font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", "Hiragino Sans", "Yu Gothic", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
   background: var(--bg);
   color: var(--text);
   line-height: 1.72;
@@ -98,7 +99,7 @@ button.btn:hover { border-color: var(--accent); color: var(--accent); }
 }
 .toc-list a:hover { background: var(--surface-2); color: var(--text); }
 .toc-list a.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
-.toc-sub { padding-left: 14px; font-size: 12.8px; }
+.toc-sub { padding-inline-start: 14px; font-size: 12.8px; }
 body.toc-collapsed .layout { grid-template-columns: minmax(0, 1fr); }
 body.toc-collapsed .sidebar { display: none; }
 .main { min-width: 0; }
@@ -126,14 +127,14 @@ h2.sec-h {
 h3.sub-h { margin: 24px 0 10px; font-size: 18px; color: var(--text); scroll-margin-top: 72px; }
 h4.sub-h2 { margin: 18px 0 8px; font-size: 16px; color: var(--accent); scroll-margin-top: 72px; }
 p { margin: 10px 0; text-align: justify; }
-ul, ol { margin: 8px 0 12px 22px; }
+ul, ol { margin: 8px 0 12px; margin-inline-start: 22px; }
 li { margin: 5px 0; }
 .note, .warn-box, .callout-box {
   border-radius: 8px; padding: 13px 16px; margin: 14px 0; font-size: 14.8px; line-height: 1.68;
 }
-.note { background: var(--note-bg); border-left: 4px solid var(--note-border); }
-.warn-box { background: var(--warn-bg); border-left: 4px solid var(--warn-border); }
-.callout-box { background: var(--callout-bg); border-left: 4px solid var(--callout-border); }
+.note { background: var(--note-bg); border-inline-start: 4px solid var(--note-border); }
+.warn-box { background: var(--warn-bg); border-inline-start: 4px solid var(--warn-border); }
+.callout-box { background: var(--callout-bg); border-inline-start: 4px solid var(--callout-border); }
 .note-title { font-weight: 700; display: block; margin-bottom: 4px; color: var(--accent); }
 .warn-box .note-title { color: var(--warn-border); }
 figure.fig-box {
@@ -149,7 +150,7 @@ figcaption.fig-cap { margin-top: 10px; font-size: 14px; color: var(--text-muted)
 figcaption.fig-cap strong { color: var(--text); }
 .fig-glossary {
   margin-top: 10px; padding: 10px 14px; border-radius: 8px;
-  background: var(--note-bg); border-left: 3px solid var(--note-border); font-size: 14px;
+  background: var(--note-bg); border-inline-start: 3px solid var(--note-border); font-size: 14px;
 }
 .fig-grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
 .table-wrap {
@@ -303,8 +304,287 @@ def eq_row(formula_html: str, eq_num: str) -> str:
     return f'<div class="eq-row"><span>{formula_html}</span><span class="eq-num">({html.escape(eq_num)})</span></div>'
 
 
-def prompt_card_html(pid: str, title_zh: str, badge: str, summary_zh: str, orig_text: str, orig_cap: str = "") -> str:
-    cap_txt = f"（{html.escape(orig_cap)}）" if orig_cap else ""
+UI_LOCALES: dict[str, dict[str, str]] = {
+    "zh-CN": {
+        "html_lang": "zh-CN",
+        "dir": "ltr",
+        "toc_title": "全篇导航目录",
+        "toc_toggle": "显示 / 隐藏目录",
+        "theme_toggle": "浅色 / 深色主题",
+        "orig_expand_all": "展开全部英文原提示",
+        "orig_collapse_all": "收起全部英文原提示",
+        "orig_summary_prefix": "展开原文英文模板",
+        "paren_open": "（",
+        "paren_close": "）",
+        "ref_link_label": "[链接]",
+        "refs_sec_title": "参考文献 (References)",
+        "refs_toc_label": "参考文献 ({count}篇)",
+        "prompts_sec_title": "附录：模块化系统提示模板",
+        "prompts_toc_label": "系统提示模板 ({count})",
+        "default_title": "论文中文精读版",
+        "default_brand": "Paper ZH Reader",
+        "default_subtitle": "完整离线精读版",
+    },
+    "zh-TW": {
+        "html_lang": "zh-TW",
+        "dir": "ltr",
+        "toc_title": "全篇導覽目錄",
+        "toc_toggle": "顯示 / 隱藏目錄",
+        "theme_toggle": "淺色 / 深色主題",
+        "orig_expand_all": "展開全部原文提示",
+        "orig_collapse_all": "收起全部原文提示",
+        "orig_summary_prefix": "展開原文範本",
+        "paren_open": "（",
+        "paren_close": "）",
+        "ref_link_label": "[連結]",
+        "refs_sec_title": "參考文獻 (References)",
+        "refs_toc_label": "參考文獻 ({count}篇)",
+        "prompts_sec_title": "附錄：模組化系統提示範本",
+        "prompts_toc_label": "系統提示範本 ({count})",
+        "default_title": "論文繁體中文精讀版",
+        "default_brand": "Paper ZH Reader",
+        "default_subtitle": "完整離線精讀版",
+    },
+    "en": {
+        "html_lang": "en",
+        "dir": "ltr",
+        "toc_title": "Table of Contents",
+        "toc_toggle": "Toggle Contents",
+        "theme_toggle": "Light / Dark Theme",
+        "orig_expand_all": "Expand All Original Prompts",
+        "orig_collapse_all": "Collapse All Original Prompts",
+        "orig_summary_prefix": "Show Original Source Template",
+        "paren_open": " (",
+        "paren_close": ")",
+        "ref_link_label": "[Link]",
+        "refs_sec_title": "References",
+        "refs_toc_label": "References ({count})",
+        "prompts_sec_title": "Appendix: Modular System Prompt Templates",
+        "prompts_toc_label": "Prompt Templates ({count})",
+        "default_title": "Interactive Paper Reading Edition",
+        "default_brand": "Paper Reader",
+        "default_subtitle": "Self-Contained Offline Edition",
+    },
+    "ja": {
+        "html_lang": "ja",
+        "dir": "ltr",
+        "toc_title": "目次",
+        "toc_toggle": "目次を表示 / 非表示",
+        "theme_toggle": "ライト / ダーク切替",
+        "orig_expand_all": "原文プロンプトをすべて展開",
+        "orig_collapse_all": "原文プロンプトをすべて折りたたむ",
+        "orig_summary_prefix": "原文テンプレートを表示",
+        "paren_open": "（",
+        "paren_close": "）",
+        "ref_link_label": "[リンク]",
+        "refs_sec_title": "参考文献 (References)",
+        "refs_toc_label": "参考文献 ({count})",
+        "prompts_sec_title": "付録：システムプロンプト一覧",
+        "prompts_toc_label": "プロンプト集 ({count})",
+        "default_title": "論文精読HTML版",
+        "default_brand": "Paper Reader JP",
+        "default_subtitle": "オフライン完全対訳・解説版",
+    },
+    "ko": {
+        "html_lang": "ko",
+        "dir": "ltr",
+        "toc_title": "목차",
+        "toc_toggle": "목차 표시 / 숨기기",
+        "theme_toggle": "라이트 / 다크 테마",
+        "orig_expand_all": "모든 원문 프롬프트 펼치기",
+        "orig_collapse_all": "모든 원문 프롬프트 접기",
+        "orig_summary_prefix": "원문 템플릿 보기",
+        "paren_open": " (",
+        "paren_close": ")",
+        "ref_link_label": "[링크]",
+        "refs_sec_title": "참고문헌 (References)",
+        "refs_toc_label": "참고문헌 ({count})",
+        "prompts_sec_title": "부록: 모듈형 시스템 프롬프트 템플릿",
+        "prompts_toc_label": "프롬프트 템플릿 ({count})",
+        "default_title": "논문 정독 HTML 에디션",
+        "default_brand": "Paper Reader KR",
+        "default_subtitle": "오프라인 완역·해설판",
+    },
+    "fr": {
+        "html_lang": "fr",
+        "dir": "ltr",
+        "toc_title": "Table des matières",
+        "toc_toggle": "Afficher / Masquer le plan",
+        "theme_toggle": "Thème clair / sombre",
+        "orig_expand_all": "Tout déplier (prompts)",
+        "orig_collapse_all": "Tout replier (prompts)",
+        "orig_summary_prefix": "Afficher le modèle original",
+        "paren_open": " (",
+        "paren_close": ")",
+        "ref_link_label": "[Lien]",
+        "refs_sec_title": "Références",
+        "refs_toc_label": "Références ({count})",
+        "prompts_sec_title": "Annexe : Modèles de prompts système",
+        "prompts_toc_label": "Prompts ({count})",
+        "default_title": "Édition de lecture interactive",
+        "default_brand": "Paper Reader FR",
+        "default_subtitle": "Édition hors ligne complète",
+    },
+    "de": {
+        "html_lang": "de",
+        "dir": "ltr",
+        "toc_title": "Inhaltsverzeichnis",
+        "toc_toggle": "Inhalt ein-/ausblenden",
+        "theme_toggle": "Helles / Dunkles Design",
+        "orig_expand_all": "Alle Original-Prompts ausklappen",
+        "orig_collapse_all": "Alle Original-Prompts einklappen",
+        "orig_summary_prefix": "Originalvorlage anzeigen",
+        "paren_open": " (",
+        "paren_close": ")",
+        "ref_link_label": "[Link]",
+        "refs_sec_title": "Literaturverzeichnis",
+        "refs_toc_label": "Literatur ({count})",
+        "prompts_sec_title": "Anhang: Modulare System-Prompts",
+        "prompts_toc_label": "Prompt-Vorlagen ({count})",
+        "default_title": "Interaktive Studienausgabe",
+        "default_brand": "Paper Reader DE",
+        "default_subtitle": "Vollständige Offline-Ausgabe",
+    },
+    "es": {
+        "html_lang": "es",
+        "dir": "ltr",
+        "toc_title": "Índice",
+        "toc_toggle": "Mostrar / Ocultar índice",
+        "theme_toggle": "Tema claro / oscuro",
+        "orig_expand_all": "Expandir todos los prompts",
+        "orig_collapse_all": "Contraer todos los prompts",
+        "orig_summary_prefix": "Ver plantilla original",
+        "paren_open": " (",
+        "paren_close": ")",
+        "ref_link_label": "[Enlace]",
+        "refs_sec_title": "Referencias",
+        "refs_toc_label": "Referencias ({count})",
+        "prompts_sec_title": "Apéndice: Plantillas de prompts del sistema",
+        "prompts_toc_label": "Plantillas de prompts ({count})",
+        "default_title": "Edición interactiva de lectura",
+        "default_brand": "Paper Reader ES",
+        "default_subtitle": "Edición completa sin conexión",
+    },
+    "pt": {
+        "html_lang": "pt",
+        "dir": "ltr",
+        "toc_title": "Sumário",
+        "toc_toggle": "Mostrar / Ocultar sumário",
+        "theme_toggle": "Tema claro / escuro",
+        "orig_expand_all": "Expandir todos os prompts",
+        "orig_collapse_all": "Recolher todos os prompts",
+        "orig_summary_prefix": "Ver modelo original",
+        "paren_open": " (",
+        "paren_close": ")",
+        "ref_link_label": "[Link]",
+        "refs_sec_title": "Referências",
+        "refs_toc_label": "Referências ({count})",
+        "prompts_sec_title": "Apêndice: Templates de prompts do sistema",
+        "prompts_toc_label": "Prompts ({count})",
+        "default_title": "Edição interativa de leitura",
+        "default_brand": "Paper Reader PT",
+        "default_subtitle": "Edição offline completa",
+    },
+    "ru": {
+        "html_lang": "ru",
+        "dir": "ltr",
+        "toc_title": "Содержание",
+        "toc_toggle": "Показать / Скрыть оглавление",
+        "theme_toggle": "Светлая / Тёмная тема",
+        "orig_expand_all": "Развернуть все оригиналы",
+        "orig_collapse_all": "Свернуть все оригиналы",
+        "orig_summary_prefix": "Показать оригинал шаблона",
+        "paren_open": " (",
+        "paren_close": ")",
+        "ref_link_label": "[Ссылка]",
+        "refs_sec_title": "Список литературы",
+        "refs_toc_label": "Литература ({count})",
+        "prompts_sec_title": "Приложение: Системные промпты",
+        "prompts_toc_label": "Шаблоны промптов ({count})",
+        "default_title": "Интерактивное издание для чтения",
+        "default_brand": "Paper Reader RU",
+        "default_subtitle": "Автономный полный перевод",
+    },
+    "ar": {
+        "html_lang": "ar",
+        "dir": "rtl",
+        "toc_title": "جدول المحتويات",
+        "toc_toggle": "إظهار / إخفاء الفهرس",
+        "theme_toggle": "الوضع الفاتح / الداكن",
+        "orig_expand_all": "توسيع جميع النصوص الأصلية",
+        "orig_collapse_all": "طي جميع النصوص الأصلية",
+        "orig_summary_prefix": "عرض القالب الأصلي",
+        "paren_open": " (",
+        "paren_close": ")",
+        "ref_link_label": "[رابط]",
+        "refs_sec_title": "المراجع",
+        "refs_toc_label": "المراجع ({count})",
+        "prompts_sec_title": "الملحق: قوالب الأوامر الأصلية",
+        "prompts_toc_label": "قوالب الأوامر ({count})",
+        "default_title": "نسخة قراءة تفاعلية للورقة البحثية",
+        "default_brand": "Paper Reader AR",
+        "default_subtitle": "نسخة كاملة تعمل دون اتصال",
+    },
+}
+
+_LANG_ALIASES: dict[str, str] = {
+    "zh": "zh-CN",
+    "zh-cn": "zh-CN",
+    "zh-hans": "zh-CN",
+    "chinese": "zh-CN",
+    "zh-tw": "zh-TW",
+    "zh-hk": "zh-TW",
+    "zh-hant": "zh-TW",
+    "english": "en",
+    "japanese": "ja",
+    "korean": "ko",
+    "french": "fr",
+    "german": "de",
+    "spanish": "es",
+    "portuguese": "pt",
+    "russian": "ru",
+    "arabic": "ar",
+}
+
+_RTL_PREFIXES = ("ar", "he", "iw", "fa", "ur", "ps", "sd", "ug", "yi")
+
+
+def resolve_ui_strings(target_lang: str = "zh-CN", ui_labels: dict[str, str] | None = None) -> dict[str, str]:
+    """Return localized UI chrome labels for target_lang, falling back cleanly and applying custom overrides."""
+    raw = (target_lang or "zh-CN").strip()
+    norm = raw.lower().replace("_", "-")
+    canonical = _LANG_ALIASES.get(norm)
+    if canonical is None:
+        if raw in UI_LOCALES:
+            canonical = raw
+        else:
+            primary = norm.split("-", 1)[0]
+            canonical = _LANG_ALIASES.get(primary) or (primary if primary in UI_LOCALES else "")
+
+    base = dict(UI_LOCALES[canonical]) if canonical else dict(UI_LOCALES["en"])
+    if not canonical and raw:
+        base["html_lang"] = raw
+        primary = norm.split("-", 1)[0]
+        base["dir"] = "rtl" if primary in _RTL_PREFIXES else "ltr"
+    if ui_labels:
+        for k, v in ui_labels.items():
+            if isinstance(v, str):
+                base[k] = v
+    return base
+
+
+def prompt_card_html(
+    pid: str,
+    title_zh: str,
+    badge: str,
+    summary_zh: str,
+    orig_text: str,
+    orig_cap: str = "",
+    target_lang: str = "zh-CN",
+    ui_labels: dict[str, str] | None = None,
+) -> str:
+    ui = resolve_ui_strings(target_lang, ui_labels)
+    cap_txt = f"{ui['paren_open']}{html.escape(orig_cap)}{ui['paren_close']}" if orig_cap else ""
     return (
         f'<div class="prompt-card" id="{html.escape(pid, quote=True)}">\n'
         f'  <div class="prompt-hdr">\n'
@@ -313,21 +593,27 @@ def prompt_card_html(pid: str, title_zh: str, badge: str, summary_zh: str, orig_
         f'  </div>\n'
         f'  <div class="prompt-zh">{summary_zh}</div>\n'
         f'  <details class="orig-toggle">\n'
-        f'    <summary>展开原文英文模板{cap_txt}</summary>\n'
+        f'    <summary>{html.escape(ui["orig_summary_prefix"])}{cap_txt}</summary>\n'
         f'    <pre class="orig-pre">{html.escape(orig_text)}</pre>\n'
         f'  </details>\n'
         f'</div>'
     )
 
 
-def build_references_html(refs: list[dict]) -> str:
+def build_references_html(
+    refs: list[dict],
+    target_lang: str = "zh-CN",
+    ui_labels: dict[str, str] | None = None,
+) -> str:
     """Render hyperlinked references list from [{text, uris}, ...]."""
+    ui = resolve_ui_strings(target_lang, ui_labels)
+    link_lbl = html.escape(ui["ref_link_label"])
     url_re = re.compile(r"https?://[^\s<>\"]+")
     items: list[str] = []
     for r in refs:
         txt = html.escape(r["text"])
         links = [
-            f' <a href="{html.escape(u, quote=True)}" target="_blank" rel="noopener noreferrer">[链接]</a>'
+            f' <a href="{html.escape(u, quote=True)}" target="_blank" rel="noopener noreferrer">{link_lbl}</a>'
             for u in r.get("uris", [])
         ]
         if not links:
@@ -339,15 +625,23 @@ def build_references_html(refs: list[dict]) -> str:
     return '<ol class="ref-list">\n' + "\n".join(items) + "\n</ol>"
 
 
-def build_topbar_js(storage_prefix: str, orig_count: int = 0) -> str:
+def build_topbar_js(
+    storage_prefix: str,
+    orig_count: int = 0,
+    target_lang: str = "zh-CN",
+    ui_labels: dict[str, str] | None = None,
+) -> str:
+    ui = resolve_ui_strings(target_lang, ui_labels)
     template = r"""(function() {
   var root = document.documentElement;
   var themeBtn = document.getElementById('theme-toggle');
   var origBtn = document.getElementById('toggle-orig');
   var tocBtn = document.getElementById('toc-toggle');
   var allOrigOpen = false;
-  var THEME_KEY = '__PREFIX___theme';
-  var TOC_KEY = '__PREFIX___toc_collapsed';
+  var THEME_KEY = __THEME_KEY__;
+  var TOC_KEY = __TOC_KEY__;
+  var EXPAND_LBL = __EXPAND_LBL__;
+  var COLLAPSE_LBL = __COLLAPSE_LBL__;
 
   if (localStorage.getItem(THEME_KEY) === 'dark') {
     root.setAttribute('data-theme', 'dark');
@@ -374,7 +668,7 @@ def build_topbar_js(storage_prefix: str, orig_count: int = 0) -> str:
       allOrigOpen = !allOrigOpen;
       var els = document.querySelectorAll('details.orig-toggle');
       for (var i = 0; i < els.length; i++) els[i].open = allOrigOpen;
-      origBtn.textContent = (allOrigOpen ? '收起全部英文原提示' : '展开全部英文原提示') + '__CNT_SFX__';
+      origBtn.textContent = (allOrigOpen ? COLLAPSE_LBL : EXPAND_LBL) + __CNT_SFX__;
     });
   }
   var tocLinks = Array.prototype.slice.call(document.querySelectorAll('.toc-list a'));
@@ -397,7 +691,13 @@ def build_topbar_js(storage_prefix: str, orig_count: int = 0) -> str:
   }
 })();"""
     sfx = f" ({orig_count})" if orig_count > 0 else ""
-    return template.replace("__PREFIX__", storage_prefix).replace("__CNT_SFX__", sfx)
+    return (
+        template.replace("__THEME_KEY__", json.dumps(f"{storage_prefix}_theme"))
+        .replace("__TOC_KEY__", json.dumps(f"{storage_prefix}_toc_collapsed"))
+        .replace("__EXPAND_LBL__", json.dumps(ui["orig_expand_all"], ensure_ascii=False))
+        .replace("__COLLAPSE_LBL__", json.dumps(ui["orig_collapse_all"], ensure_ascii=False))
+        .replace("__CNT_SFX__", json.dumps(sfx))
+    )
 
 
 def render_document(
@@ -409,15 +709,19 @@ def render_document(
     storage_prefix: str = "paper",
     orig_count: int = 0,
     extra_css: str = "",
+    target_lang: str = "zh-CN",
+    ui_labels: dict[str, str] | None = None,
 ) -> str:
     """Assemble full offline HTML document safely with zero Python string-format collisions."""
+    ui = resolve_ui_strings(target_lang, ui_labels)
     orig_btn_html = (
-        f'<button type="button" class="btn" id="toggle-orig">展开全部英文原提示 ({orig_count})</button>'
+        f'<button type="button" class="btn" id="toggle-orig">{html.escape(ui["orig_expand_all"])} ({orig_count})</button>'
         if orig_count > 0
         else ""
     )
+    dir_attr = f' dir="{html.escape(ui["dir"], quote=True)}"' if ui.get("dir") == "rtl" else ""
     tpl = """<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="__LANG__"__DIR_ATTR__>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -434,14 +738,14 @@ __CSS__
     <span class="brand-sub">__SUB__</span>
   </div>
   <div class="top-actions">
-    <button type="button" class="btn" id="toc-toggle">显示 / 隐藏目录</button>
+    <button type="button" class="btn" id="toc-toggle">__TOC_TOGGLE__</button>
     __ORIG_BTN__
-    <button type="button" class="btn" id="theme-toggle">浅色 / 深色主题</button>
+    <button type="button" class="btn" id="theme-toggle">__THEME_TOGGLE__</button>
   </div>
 </div>
 <div class="layout">
   <aside class="sidebar">
-    <div class="toc-title">全篇导航目录</div>
+    <div class="toc-title">__TOC_TITLE__</div>
     __TOC__
   </aside>
   <main class="main">
@@ -454,13 +758,18 @@ __JS__
 </body>
 </html>"""
     return (
-        tpl.replace("__CSP__", CSP_POLICY)
+        tpl.replace("__LANG__", html.escape(ui["html_lang"], quote=True))
+        .replace("__DIR_ATTR__", dir_attr)
+        .replace("__CSP__", CSP_POLICY)
         .replace("__TITLE__", html.escape(title))
         .replace("__BRAND__", html.escape(brand))
         .replace("__SUB__", html.escape(subtitle))
+        .replace("__TOC_TOGGLE__", html.escape(ui["toc_toggle"]))
         .replace("__ORIG_BTN__", orig_btn_html)
+        .replace("__THEME_TOGGLE__", html.escape(ui["theme_toggle"]))
+        .replace("__TOC_TITLE__", html.escape(ui["toc_title"]))
         .replace("__CSS__", CSS + ("\n" + extra_css if extra_css else ""))
         .replace("__TOC__", toc_html)
         .replace("__MAIN__", sections_html)
-        .replace("__JS__", build_topbar_js(storage_prefix, orig_count))
+        .replace("__JS__", build_topbar_js(storage_prefix, orig_count, target_lang=target_lang, ui_labels=ui_labels))
     )

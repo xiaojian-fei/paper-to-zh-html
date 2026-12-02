@@ -2,22 +2,28 @@
 name: paper-to-zh-html
 description: >-
   Convert an academic PDF paper (single- or multi-column, short or 100-page long)
-  into a self-contained, offline, undergraduate-friendly Chinese HTML reading
-  edition with accurately cropped embedded figures, styled data tables,
-  collapsible original prompt boxes, hyperlinked references, and strict CSP
-  verification. Works seamlessly across coding/agent harnesses (Claude Code,
-  OpenAI Codex CLI, Cursor, Gemini CLI, OpenCode, Antigravity) via CLI scripts
-  or the bundled stdio MCP server.
+  into a self-contained, offline, learner-friendly interactive HTML reading
+  edition in Chinese (default `zh-CN`) or any target language (`en`, `ja`, `ko`,
+  `fr`, `de`, `es`, `pt`, `ru`, `ar`, etc.) with accurately cropped embedded
+  figures, styled data tables, collapsible original prompt boxes, hyperlinked
+  references, and strict CSP verification. Works seamlessly across coding/agent
+  harnesses (Claude Code, OpenAI Codex CLI, Cursor, Gemini CLI, OpenCode,
+  Antigravity) via CLI scripts or the bundled stdio MCP server.
 ---
 
-# PDF Paper -> Offline Chinese HTML Reading Edition
+# PDF Paper -> Offline Interactive HTML Reading Edition (`zh-CN` default / Any Language)
 
-Turn any academic PDF paper into a single-file, offline-safe (`data:image/...;base64` only, strict Content-Security-Policy) Chinese HTML reading edition featuring:
+Turn any academic PDF paper into a single-file, offline-safe (`data:image/...;base64` only, strict Content-Security-Policy) interactive HTML reading edition—either translated into **Chinese (`zh-CN`, default)**, **any other target language** (`en`, `ja`, `ko`, `fr`, `de`, `es`, `pt`, `ru`, `ar`, ...), or reconstructed in **English (`target_lang="en"`)** as a single-column study edition featuring:
 
-- Full faithful translation across Title, Abstract, Sections, Limitations, References, and Appendices (zero silent omissions of footnotes, citations, metrics, or edge cases).
-- Plain-Mandarin reading aids (`.note`, `.fig-glossary`) tailored for senior undergraduates, clearly separated from original author claims.
+- Full faithful prose/translation across Title, Abstract, Sections, Limitations, References, and Appendices (zero silent omissions of footnotes, citations, metrics, or edge cases).
+- Plain-language reading aids (`.note`, `.fig-glossary`) tailored for senior undergraduates and newcomers, clearly separated from original author claims.
 - Visually audited figure crops embedded natively alongside crisp micro-icons and visual highlights (`bold`, `underline`, yellow highlights, muted zeros, `▲`/`▼` indicators).
 - Structured collapsible `.prompt-card` blocks for Appendix prompts/cases and auto-linked bibliography lists.
+
+## Multi-Language & Backward-Compatibility Support
+
+- **Default (`zh-CN`)**: All existing calls to `html_theme.py` (`render_document`, `build_references_html`, `prompt_card_html`) and `build_html_from_json` continue producing Simplified Chinese UI chrome by default (`paper-to-zh-html` backwards-compatible).
+- **Any Target Language**: Pass `target_lang` (e.g., `"en"`, `"ja"`, `"ko"`, `"zh-TW"`, `"fr"`, `"de"`, `"es"`, `"pt"`, `"ru"`, `"ar"`) in `build_html_from_json` arguments/spec or `html_theme.py` helper functions. Built-in presets localize all UI chrome (`<html lang>`, `dir="rtl"` for RTL languages like Arabic, TOC/theme/expand buttons, reference links, and section headings); any unlisted BCP-47 language falls back cleanly to neutral English chrome and accepts custom `ui_labels` overrides.
 
 ## Dual Execution Modes (Cross-Harness Compatible)
 
@@ -89,9 +95,9 @@ python3 ./scripts/crop_and_verify_assets.py manifest --pdf /path/to/paper.pdf --
 
 Re-check the regenerated contact sheets until every crop is clean. Detailed cropping rules live in [references/layout-and-cropping.md](./references/layout-and-cropping.md).
 
-### Step 4: Build Modular Bilingual HTML Edition
+### Step 4: Build Modular Bilingual / Multilingual HTML Edition
 
-For standard structured builds, prepare a JSON spec and invoke `build_html_from_json`. For dense long papers (30+ tables, multi-panel showcases, complex custom layouts), copy [assets/example_build_skeleton.py](./assets/example_build_skeleton.py) and import helpers directly from [scripts/html_theme.py](./scripts/html_theme.py). Follow [references/pedagogy-and-translation.md](./references/pedagogy-and-translation.md).
+For standard structured builds, prepare a JSON spec and invoke `build_html_from_json` (pass `"target_lang": "zh-CN"` / `"en"` / `"ja"` / ... and optional `"ui_labels"` overrides; figure/prompt fields accept neutral keys `caption`, `glossary`, `title_target`, `title_orig`, `title`, `summary` as well as legacy `*_zh`/`title_en` keys). For dense long papers (30+ tables, multi-panel showcases, complex custom layouts), copy [assets/example_build_skeleton.py](./assets/example_build_skeleton.py) and import helpers directly from [scripts/html_theme.py](./scripts/html_theme.py). Follow [references/pedagogy-and-translation.md](./references/pedagogy-and-translation.md).
 
 Key engineering rules:
 
