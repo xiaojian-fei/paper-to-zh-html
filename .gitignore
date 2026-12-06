@@ -6,3 +6,4 @@ tmp/
 *.egg-info/
 build/
 dist/
+.demo-work/

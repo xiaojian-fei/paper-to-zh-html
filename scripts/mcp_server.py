@@ -32,8 +32,10 @@ if __package__:
         prompt_card_html,
         render_document,
         resolve_ui_strings,
+        wrap_tbl,
     )
     from .inspect_pdf import inspect_pdf
+    from .source_notes import anchor_id, review_item, source_note
 else:
     if str(SKILL_ROOT) not in sys.path:
         sys.path.insert(0, str(SKILL_ROOT))
@@ -49,8 +51,10 @@ else:
         prompt_card_html,
         render_document,
         resolve_ui_strings,
+        wrap_tbl,
     )
     from scripts.inspect_pdf import inspect_pdf
+    from scripts.source_notes import anchor_id, review_item, source_note
 
 SERVER_NAME = "paper-to-zh-html"
 SERVER_VERSION = "1.0.0"
@@ -161,6 +165,42 @@ def _tool_build_html_from_json(args: dict[str, Any]) -> dict[str, Any]:
     out_html = Path(args["out_html"]).expanduser().resolve()
     spec = load_json_or_die(spec_path)
 
+    def spec_file(value: str | None) -> Path | None:
+        return (spec_path.parent / Path(value).expanduser()).resolve() if value else None
+
+    review_path = spec_file(args.get("review_out")) if args.get("review_out") else None
+    if out_html == spec_path or review_path in (spec_path, out_html):
+        raise ValueError("Spec, HTML and review paths must be distinct")
+
+    defaults = spec.get("source") or {}
+    review_status_path = spec_file(spec.get("review_status_file"))
+    reviewed = load_json_or_die(review_status_path) if review_status_path else {}
+    review_rows: list[dict] = []
+    review_ids: set[str] = set()
+
+    def locate(item: dict, identifier: str, caption: str = "", context: str = "") -> dict | None:
+        if "source" not in item:
+            return None
+        source = {**defaults, **item["source"]}
+        if identifier in review_ids:
+            raise ValueError(f"Duplicate source anchor: {identifier}")
+        review_ids.add(identifier)
+        review_rows.append(review_item(identifier, caption, source, reviewed, context))
+        return source
+
+    def section_content(section: dict) -> dict:
+        if "file" not in section:
+            return section
+        path = spec_file(section["file"])
+        if path.suffix.lower() == ".html":
+            return {**section, "html": path.read_text(encoding="utf-8")}
+        if path.suffix.lower() != ".json":
+            raise ValueError(f"Section file must be .html or .json: {path}")
+        fragment = load_json_or_die(path)
+        if not isinstance(fragment, dict) or ("id" in fragment and fragment["id"] != section["id"]):
+            raise ValueError(f"Section file does not match {section['id']}: {path}")
+        return {**fragment, **section}
+
     target_lang = str(args.get("target_lang") or spec.get("target_lang") or "zh-CN")
     raw_labels = dict(spec.get("ui_labels") or {})
     if isinstance(args.get("ui_labels"), dict):
@@ -168,8 +208,18 @@ def _tool_build_html_from_json(args: dict[str, Any]) -> dict[str, Any]:
     ui_labels = raw_labels or None
     ui = resolve_ui_strings(target_lang, ui_labels)
 
-    figs_dir = Path(spec["figs_dir"]).expanduser().resolve() if spec.get("figs_dir") else None
-    b64 = load_b64_dir(figs_dir) if figs_dir and figs_dir.exists() else {}
+    figs_dir = spec_file(spec.get("figs_dir"))
+    if figs_dir is not None and not figs_dir.is_dir():
+        raise FileNotFoundError(f"Figure directory not found: {figs_dir}")
+    optimize_images = args.get("optimize_images")
+    if optimize_images is None:
+        optimize_images = spec.get("optimize_images", False)
+    b64 = load_b64_dir(figs_dir, optimize=bool(optimize_images)) if figs_dir else {}
+    figure_count = 0
+    glossary_label = (
+        "读图提示" if target_lang.lower() == "zh-cn"
+        else "讀圖提示" if target_lang.lower() == "zh-tw" else "Reading notes"
+    )
 
     toc_items: list[str] = ['<ul class="toc-list">']
     section_blocks: list[str] = []
@@ -188,8 +238,9 @@ def _tool_build_html_from_json(args: dict[str, Any]) -> dict[str, Any]:
             f'</header>'
         )
 
-    for sec in spec.get("sections", []):
-        sid = sec["id"]
+    for entry in spec.get("sections", []):
+        sec = section_content(entry)
+        sid = anchor_id(sec["id"])
         stitle = sec["title"]
         subs = sec.get("toc_subs", [])
         if subs:
@@ -199,26 +250,49 @@ def _tool_build_html_from_json(args: dict[str, Any]) -> dict[str, Any]:
             toc_items.append(f'  <li><a href="#{sid}">{stitle}</a></li>')
 
         body_parts = [f'<section class="sec" id="{sid}">\n  <h2 class="sec-h">{stitle}</h2>']
+        body_parts.append(source_note(locate(sec, sid, context=json.dumps(sec, ensure_ascii=False, sort_keys=True))))
         if sec.get("html"):
             body_parts.append(sec["html"])
         for blk in sec.get("blocks", []):
             btype = blk.get("type")
             if btype == "html":
                 body_parts.append(blk["content"])
-            elif btype == "figure" and blk.get("key") in b64:
+            elif btype == "figure":
+                key = blk["key"]
+                if key not in b64:
+                    raise FileNotFoundError(f"Missing figure {key!r} (section {sid})")
+                fid = anchor_id(blk["fid"])
                 cap_html = blk.get("caption") or blk.get("caption_zh", "")
                 glo_html = blk.get("glossary") or blk.get("glossary_zh", "")
-                body_parts.append(
-                    fig_html(b64, blk["key"], blk["fid"], cap_html, glo_html, blk.get("max_w", "100%"))
-                )
+                body_parts.append(fig_html(
+                    b64, key, fid, cap_html, glo_html, blk.get("max_w", "100%"),
+                    source=locate(blk, fid, cap_html, glo_html), alt=blk.get("alt", ""),
+                    lazy=figure_count > 0, glossary_label=glossary_label,
+                ))
+                figure_count += 1
+            elif btype == "table":
+                tid = anchor_id(blk["id"])
+                caption = blk["caption"]
+                body_parts.append(wrap_tbl(
+                    tid, caption, blk["table_inner_html"], blk.get("notes_html", ""),
+                    source=locate(blk, tid, caption, blk["table_inner_html"] + blk.get("notes_html", "")), scroll=blk.get("scroll", False),
+                ))
             elif btype == "eq":
-                body_parts.append(eq_row(blk["formula_html"], blk["num"]))
+                num = str(blk["num"])
+                identifier = blk.get("id") or (f"eq-{num}" if "source" in blk else "")
+                source = locate(blk, anchor_id(identifier), context=blk["formula_html"]) if "source" in blk else None
+                body_parts.append(eq_row(
+                    blk["formula_html"], num,
+                    anchor=anchor_id(identifier) if identifier else "", source=source,
+                ))
+            else:
+                raise ValueError(f"Unknown block type {btype!r} (section {sid})")
         body_parts.append("</section>")
         section_blocks.append("\n".join(body_parts))
 
-    refs_json = Path(spec["refs_json"]).expanduser().resolve() if spec.get("refs_json") else None
+    refs_json = spec_file(spec.get("refs_json"))
     refs_count = 0
-    if refs_json and refs_json.exists():
+    if refs_json:
         refs_list = load_json_or_die(refs_json)
         refs_count = len(refs_list)
         refs_toc = ui["refs_toc_label"].format(count=refs_count)
@@ -229,9 +303,9 @@ def _tool_build_html_from_json(args: dict[str, Any]) -> dict[str, Any]:
             f'{build_references_html(refs_list, target_lang=target_lang, ui_labels=ui_labels)}</section>'
         )
 
-    prompts_json = Path(spec["prompts_json"]).expanduser().resolve() if spec.get("prompts_json") else None
+    prompts_json = spec_file(spec.get("prompts_json"))
     prompt_count = 0
-    if prompts_json and prompts_json.exists():
+    if prompts_json:
         prompts_dict = load_json_or_die(prompts_json)
         summaries = spec.get("prompt_summaries", {})
         cards = []
@@ -274,15 +348,26 @@ def _tool_build_html_from_json(args: dict[str, Any]) -> dict[str, Any]:
         target_lang=target_lang,
         ui_labels=ui_labels,
     )
+    if unbound := set(reviewed) - review_ids:
+        raise ValueError(f"Review status contains unknown anchors: {sorted(unbound)}")
     out_html.parent.mkdir(parents=True, exist_ok=True)
     out_html.write_text(final_html, encoding="utf-8")
     _, report = audit_report(out_html)
+    if review_path is not None:
+        review_path.parent.mkdir(parents=True, exist_ok=True)
+        review_path.write_text(
+            json.dumps({"items": review_rows}, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
     return {
         "out_html": str(out_html),
         "bytes": out_html.stat().st_size,
         "refs_count": refs_count,
         "prompt_cards": prompt_count,
         "audit": report,
+        "review_path": str(review_path) if review_path else None,
+        "review_items": len(review_rows),
+        "pending_or_revision": sum(item["status"] != "reviewed" for item in review_rows),
     }
 
 
@@ -414,6 +499,8 @@ TOOLS: list[dict[str, Any]] = [
             "properties": {
                 "spec_path": {"type": "string", "description": "JSON build spec with hero, toc, sections, figs_dir, refs_json, prompts_json, optional target_lang & ui_labels"},
                 "out_html": {"type": "string", "description": "Destination .html file path"},
+                "review_out": {"type": "string", "description": "Optional translation review checklist JSON path (relative paths are resolved beside the spec)"},
+                "optimize_images": {"type": "boolean", "description": "Try pixel-identical lossless WebP when smaller than PNG"},
                 "target_lang": {"type": "string", "default": "zh-CN", "description": "Target BCP-47 language tag (e.g. zh-CN, en, ja, ko, fr, de, es, pt, ru, ar)"},
                 "ui_labels": {"type": "object", "description": "Optional custom overrides for UI button/section labels"},
             },

@@ -5,9 +5,16 @@ from __future__ import annotations
 
 import base64
 import html
+import io
 import json
 import re
 from pathlib import Path
+
+try:
+    from .source_notes import source_note
+except ImportError:
+    from source_notes import source_note
+
 
 CSP_POLICY = (
     "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
@@ -152,6 +159,22 @@ figcaption.fig-cap strong { color: var(--text); }
   margin-top: 10px; padding: 10px 14px; border-radius: 8px;
   background: var(--note-bg); border-inline-start: 3px solid var(--note-border); font-size: 14px;
 }
+.source-note { margin-block: 8px; color: var(--text-muted); font-size: .85rem; }
+.source-original p { white-space: pre-wrap; margin: .4em 0; }
+.fig-glossary summary, .source-original summary { cursor: pointer; }
+.table-scroll { overflow: auto; max-block-size: 70vh; }
+.table-scroll thead { position: sticky; inset-block-start: 0; z-index: 2; }
+.table-scroll .row-label {
+  position: sticky; inset-inline-start: 0; z-index: 1;
+  background: var(--surface-2); min-inline-size: 9em;
+}
+.table-scroll:focus-visible, summary:focus-visible {
+  outline: 2px solid currentColor; outline-offset: 2px;
+}
+@media print {
+  .table-scroll { overflow: visible; max-block-size: none; }
+  .table-scroll thead, .table-scroll .row-label { position: static; }
+}
 .fig-grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
 .table-wrap {
   margin: 18px 0; border: 1px solid var(--border); border-radius: 10px;
@@ -233,14 +256,34 @@ ol.ref-list a { color: var(--accent); word-break: break-all; }
 """
 
 
-def load_b64_dir(figs_dir: Path, skip_prefix: str = "_verify") -> dict[str, str]:
-    """Encode all PNG assets inside figs_dir as base64 data URIs (keyed by filename stem)."""
-    out: dict[str, str] = {}
-    for p in sorted(figs_dir.glob("*.png")):
-        if skip_prefix and p.name.startswith(skip_prefix):
-            continue
-        out[p.stem] = "data:image/png;base64," + base64.b64encode(p.read_bytes()).decode("ascii")
-    return out
+def encode_png(path: Path, *, optimize: bool = False) -> str:
+    """Keep PNG unless a smaller lossless WebP preserves the source pixels."""
+    payload = path.read_bytes()
+    fmt = "png"
+    if optimize:
+        from PIL import Image, features
+
+        if features.check("webp"):
+            with Image.open(io.BytesIO(payload)) as original:
+                # Keep tagged color and display metadata in the original format.
+                if not any(k in original.info for k in ("icc_profile", "gamma", "srgb", "exif")):
+                    pixels = original.convert("RGBA")
+                    candidate = io.BytesIO()
+                    try:
+                        pixels.save(candidate, format="WEBP", lossless=True, exact=True)
+                        if len(candidate.getbuffer()) < len(payload):
+                            with Image.open(candidate) as converted:
+                                if converted.convert("RGBA").tobytes() == pixels.tobytes():
+                                    payload, fmt = candidate.getvalue(), "webp"
+                    except (OSError, ValueError):
+                        pass
+    return f"data:image/{fmt};base64," + base64.b64encode(payload).decode("ascii")
+
+
+def load_b64_dir(figs_dir: Path, skip_prefix: str = "_verify", *, optimize: bool = False) -> dict[str, str]:
+    """Encode PNG assets as offline image data URIs keyed by filename stem."""
+    return {p.stem: encode_png(p, optimize=optimize) for p in sorted(figs_dir.glob("*.png"))
+            if not skip_prefix or not p.name.startswith(skip_prefix)}
 
 
 def ico_img(b64: dict[str, str], name: str, alt: str = "", cls: str = "ico") -> str:
@@ -248,25 +291,40 @@ def ico_img(b64: dict[str, str], name: str, alt: str = "", cls: str = "ico") -> 
     return f'<img class="{cls}" src="{b64[name]}" alt="{a}" title="{a}">'
 
 
-def fig_html(b64: dict[str, str], key: str, fid: str, cap_zh: str, glossary_zh: str = "", max_w: str = "100%") -> str:
-    glo = f'<div class="fig-glossary">{glossary_zh}</div>' if glossary_zh else ""
+def fig_html(
+    b64: dict[str, str], key: str, fid: str, cap_zh: str, glossary_zh: str = "",
+    max_w: str = "100%", *, source: dict | None = None, alt: str = "",
+    lazy: bool = False, glossary_label: str = "Reading notes",
+) -> str:
+    details = (
+        f'<details class="fig-glossary"><summary>{html.escape(glossary_label)}</summary>{glossary_zh}</details>'
+        if glossary_zh else ""
+    )
+    escaped_id = html.escape(fid, quote=True)
+    alt_text = html.escape(alt or fid, quote=True)
+    loading = ' loading="lazy" decoding="async"' if lazy else ""
     return (
-        f'<figure class="fig-box" id="{html.escape(fid, quote=True)}">\n'
-        f'  <div class="fig-frame"><img src="{b64[key]}" alt="{html.escape(fid, quote=True)}" style="max-width:{max_w};"></div>\n'
-        f'  <figcaption class="fig-cap">{cap_zh}</figcaption>\n'
-        f'  {glo}\n'
-        f'</figure>'
+        f'<figure class="fig-box" id="{escaped_id}">'
+        f'<div class="fig-frame"><img src="{b64[key]}" alt="{alt_text}"'
+        f'{loading} style="max-width:{html.escape(max_w, quote=True)};"></div>'
+        f'<figcaption class="fig-cap">{cap_zh}{source_note(source)}</figcaption>'
+        f'{details}</figure>'
     )
 
 
-def wrap_tbl(tid: str, caption_zh: str, table_inner: str, note_html: str = "") -> str:
+def wrap_tbl(
+    tid: str, caption_zh: str, table_inner: str, note_html: str = "", *,
+    source: dict | None = None, scroll: bool = False,
+) -> str:
     n = f'<div class="tbl-note">{note_html}</div>' if note_html else ""
+    anchor = html.escape(tid, quote=True)
+    table = f'<table class="paper-table" aria-labelledby="{anchor}-caption">{table_inner}</table>'
+    if scroll:
+        table = f'<div class="table-scroll" role="region" tabindex="0" aria-labelledby="{anchor}-caption">{table}</div>'
     return (
-        f'<div class="table-wrap" id="{html.escape(tid, quote=True)}">\n'
-        f'  <div class="tbl-cap">{caption_zh}</div>\n'
-        f'  <table class="paper-table">\n{table_inner}\n  </table>\n'
-        f'  {n}\n'
-        f'</div>'
+        f'<div class="table-wrap" id="{anchor}">'
+        f'<div class="tbl-cap" id="{anchor}-caption">{caption_zh}{source_note(source)}</div>'
+        f'{table}{n}</div>'
     )
 
 
@@ -300,8 +358,14 @@ def num_cell(val_str: str) -> str:
     return f"{inner}{arr}"
 
 
-def eq_row(formula_html: str, eq_num: str) -> str:
-    return f'<div class="eq-row"><span>{formula_html}</span><span class="eq-num">({html.escape(eq_num)})</span></div>'
+def eq_row(
+    formula_html: str, eq_num: str, *, anchor: str = "", source: dict | None = None,
+) -> str:
+    row = f'<div class="eq-row"><span>{formula_html}</span><span class="eq-num">({html.escape(eq_num)})</span></div>'
+    if not anchor and not source:
+        return row
+    identifier = f' id="{html.escape(anchor, quote=True)}"' if anchor else ""
+    return f'<div{identifier}>{row}{source_note(source)}</div>'
 
 
 UI_LOCALES: dict[str, dict[str, str]] = {
