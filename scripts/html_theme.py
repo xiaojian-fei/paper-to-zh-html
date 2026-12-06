@@ -62,15 +62,20 @@ CSS = r""":root {
   --shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
 }
 *, *::before, *::after { box-sizing: border-box; }
-html { scroll-behavior: smooth; }
+html { scroll-behavior: smooth; scroll-padding-top: 76px; }
 body {
   margin: 0;
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", "Hiragino Sans", "Yu Gothic", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
   background: var(--bg);
   color: var(--text);
-  line-height: 1.72;
+  line-height: 1.82;
   font-size: 16px;
 }
+html:lang(ja) body { font-family: "Hiragino Sans", "Yu Gothic", "Noto Sans JP", system-ui, -apple-system, sans-serif; }
+html:lang(ko) body { font-family: "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", system-ui, -apple-system, sans-serif; }
+html:lang(en) body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif; }
+a { color: var(--accent); text-underline-offset: 3px; overflow-wrap: anywhere; }
+a:hover { text-decoration-thickness: 2px; }
 .topbar {
   position: sticky; top: 0; z-index: 100;
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
@@ -107,6 +112,11 @@ button.btn:hover { border-color: var(--accent); color: var(--accent); }
 .toc-list a:hover { background: var(--surface-2); color: var(--text); }
 .toc-list a.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .toc-sub { padding-inline-start: 14px; font-size: 12.8px; }
+.badge a { text-decoration: none; }
+figure.fig-box, .table-wrap, .prompt-card, ol.ref-list li { scroll-margin-top: 76px; }
+ol.ref-list li:target, figure.fig-box:target, .table-wrap:target, .prompt-card:target {
+  outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 6px;
+}
 body.toc-collapsed .layout { grid-template-columns: minmax(0, 1fr); }
 body.toc-collapsed .sidebar { display: none; }
 .main { min-width: 0; }
@@ -133,9 +143,14 @@ h2.sec-h {
 }
 h3.sub-h { margin: 24px 0 10px; font-size: 18px; color: var(--text); scroll-margin-top: 72px; }
 h4.sub-h2 { margin: 18px 0 8px; font-size: 16px; color: var(--accent); scroll-margin-top: 72px; }
-p { margin: 10px 0; text-align: justify; }
+p { margin: 11px 0; text-align: justify; }
 ul, ol { margin: 8px 0 12px; margin-inline-start: 22px; }
 li { margin: 5px 0; }
+code {
+  font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", Menlo, monospace;
+  font-size: 0.87em; background: var(--surface-2); padding: 1px 5px; border-radius: 4px;
+}
+pre code { background: none; padding: 0; font-size: inherit; }
 .note, .warn-box, .callout-box {
   border-radius: 8px; padding: 13px 16px; margin: 14px 0; font-size: 14.8px; line-height: 1.68;
 }
@@ -295,11 +310,14 @@ def fig_html(
     b64: dict[str, str], key: str, fid: str, cap_zh: str, glossary_zh: str = "",
     max_w: str = "100%", *, source: dict | None = None, alt: str = "",
     lazy: bool = False, glossary_label: str = "Reading notes",
+    collapsible_glossary: bool = False,
 ) -> str:
-    details = (
-        f'<details class="fig-glossary"><summary>{html.escape(glossary_label)}</summary>{glossary_zh}</details>'
-        if glossary_zh else ""
-    )
+    if not glossary_zh:
+        glo = ""
+    elif collapsible_glossary:
+        glo = f'<details class="fig-glossary"><summary>{html.escape(glossary_label)}</summary>{glossary_zh}</details>'
+    else:
+        glo = f'<div class="fig-glossary">{glossary_zh}</div>'
     escaped_id = html.escape(fid, quote=True)
     alt_text = html.escape(alt or fid, quote=True)
     loading = ' loading="lazy" decoding="async"' if lazy else ""
@@ -308,7 +326,7 @@ def fig_html(
         f'<div class="fig-frame"><img src="{b64[key]}" alt="{alt_text}"'
         f'{loading} style="max-width:{html.escape(max_w, quote=True)};"></div>'
         f'<figcaption class="fig-cap">{cap_zh}{source_note(source)}</figcaption>'
-        f'{details}</figure>'
+        f'{glo}</figure>'
     )
 
 
@@ -669,23 +687,31 @@ def build_references_html(
     target_lang: str = "zh-CN",
     ui_labels: dict[str, str] | None = None,
 ) -> str:
-    """Render hyperlinked references list from [{text, uris}, ...]."""
+    """Render hyperlinked references list with stable #ref-N anchors and arXiv auto-linking."""
     ui = resolve_ui_strings(target_lang, ui_labels)
     link_lbl = html.escape(ui["ref_link_label"])
     url_re = re.compile(r"https?://[^\s<>\"]+")
+    arxiv_re = re.compile(r"arXiv:(\d{4}\.\d{4,5}(?:v\d+)?)", re.IGNORECASE)
     items: list[str] = []
-    for r in refs:
-        txt = html.escape(r["text"])
+    for idx, r in enumerate(refs, start=1):
+        raw_text = r["text"]
+        txt = html.escape(raw_text)
+        uris = list(r.get("uris") or [])
+        m_arxiv = arxiv_re.search(raw_text)
+        if m_arxiv:
+            arxiv_url = f"https://arxiv.org/abs/{m_arxiv.group(1)}"
+            if arxiv_url not in uris:
+                uris.append(arxiv_url)
         links = [
             f' <a href="{html.escape(u, quote=True)}" target="_blank" rel="noopener noreferrer">{link_lbl}</a>'
-            for u in r.get("uris", [])
+            for u in uris
         ]
         if not links:
             txt = url_re.sub(
                 lambda m: f'<a href="{m.group(0)}" target="_blank" rel="noopener noreferrer">{m.group(0)}</a>',
                 txt,
             )
-        items.append(f'<li>{txt}{"".join(links)}</li>')
+        items.append(f'<li id="ref-{idx}">{txt}{"".join(links)}</li>')
     return '<ol class="ref-list">\n' + "\n".join(items) + "\n</ol>"
 
 
