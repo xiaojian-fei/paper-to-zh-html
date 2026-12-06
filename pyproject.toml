@@ -16,6 +16,7 @@ dependencies = [
 
 [project.scripts]
 paper-to-zh-html-mcp = "paper_to_zh_html.mcp_server:main"
+paper-to-zh-html-build = "paper_to_zh_html.build_html:main"
 
 [tool.setuptools]
 packages = ["paper_to_zh_html"]
@@ -27,6 +28,7 @@ paper_to_zh_html = "scripts"
 "share/paper-to-zh-html" = ["SKILL.md"]
 "share/paper-to-zh-html/references" = [
     "references/layout-and-cropping.md",
+    "references/build-spec.md",
     "references/pedagogy-and-translation.md",
     "references/prompt-cards-and-refs.md",
 ]

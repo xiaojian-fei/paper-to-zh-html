@@ -8,6 +8,14 @@
 [![Agent Skills Compatible](https://img.shields.io/badge/Agent%20Skills-SKILL.md-teal.svg)](#skill-installation-cross-harness)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
+## PDF vs. HTML 阅读版
+
+[Reflexion 图 2](https://arxiv.org/pdf/2303.11366v4#page=4) 的同图对照。HTML 版保留原图，加入章节导航、中文题注和原文页码链接。
+
+| Original PDF · 原论文 | Reading edition · 中文精读版 |
+| --- | --- |
+| [![Reflexion 原论文第 4 页](assets/demo/reflexion-pdf.webp)](https://arxiv.org/pdf/2303.11366v4#page=4) | [![Reflexion 中文 HTML 精读版](assets/demo/reflexion-html.webp)](assets/demo/reflexion-html.webp) |
+
 ## Why This Exists
 
 Reading 30–100+ page multi-agent / LLM benchmark PDFs in raw two-column layout hurts comprehension due to page jumping, unlinked citations, dense tables without visual annotations, and multi-page prompt appendices.

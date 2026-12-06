@@ -1,19 +1,12 @@
 ---
 name: paper-to-zh-html
 description: >-
-  Convert an academic PDF paper (single- or multi-column, short or 100-page long)
-  into a self-contained, offline, learner-friendly interactive HTML reading
-  edition in Chinese (default `zh-CN`) or any target language (`en`, `ja`, `ko`,
-  `fr`, `de`, `es`, `pt`, `ru`, `ar`, etc.) with accurately cropped embedded
-  figures, styled data tables, collapsible original prompt boxes, hyperlinked
-  references, and strict CSP verification. Works seamlessly across coding/agent
-  harnesses (Claude Code, OpenAI Codex CLI, Cursor, Gemini CLI, OpenCode,
-  Antigravity) via CLI scripts or the bundled stdio MCP server.
+  Convert academic PDFs into offline, interactive HTML reading editions in Chinese or another requested language. Use for paper translation or reading editions that need embedded figures, source locators, tables and appendices.
 ---
 
 # PDF Paper -> Offline Interactive HTML Reading Edition (`zh-CN` default / Any Language)
 
-Turn any academic PDF paper into a single-file, offline-safe (`data:image/...;base64` only, strict Content-Security-Policy) interactive HTML reading edition—either translated into **Chinese (`zh-CN`, default)**, **any other target language** (`en`, `ja`, `ko`, `fr`, `de`, `es`, `pt`, `ru`, `ar`, ...), or reconstructed in **English (`target_lang="en"`)** as a single-column study edition featuring:
+Turn an academic PDF paper into a single-file, offline-safe (`data:image/...;base64` only, strict Content-Security-Policy) interactive HTML reading edition—either translated into **Chinese (`zh-CN`, default)**, **any other target language** (`en`, `ja`, `ko`, `fr`, `de`, `es`, `pt`, `ru`, `ar`, ...), or reconstructed in **English (`target_lang="en"`)** as a single-column study edition featuring:
 
 - Full faithful prose/translation across Title, Abstract, Sections, Limitations, References, and Appendices (zero silent omissions of footnotes, citations, metrics, or edge cases).
 - Plain-language reading aids (`.note`, `.fig-glossary`) tailored for senior undergraduates and newcomers, clearly separated from original author claims.
@@ -37,7 +30,7 @@ Every stage below works identically via **either**:
 | 1. Inspect PDF & Text | `python3 scripts/inspect_pdf.py --pdf ... --out ...` | `inspect_pdf`, `read_pdf_text_slice` |
 | 2. Styled Tables / Prompts / Refs | `python3 scripts/extract_tables_and_boxes.py {tables,prompts,refs} ...` | `extract_styled_tables`, `extract_prompt_boxes`, `extract_references` |
 | 3. Crop Figures & Contact Sheets | `python3 scripts/crop_and_verify_assets.py {auto,manifest} ...` | `crop_figures_auto`, `crop_from_manifest` |
-| 4. Assemble Offline HTML | Custom builder importing `scripts/html_theme.py` (starter: [assets/example_build_skeleton.py](./assets/example_build_skeleton.py)) | `build_html_from_json` |
+| 4. Assemble Offline HTML | `python scripts/build_html.py --spec ... --out ...` or a custom builder | `build_html_from_json` |
 | 5. QA Validation Gate | `python3 scripts/audit_html.py --html ...` | `audit_html` |
 
 ## Prerequisites
@@ -97,7 +90,7 @@ Re-check the regenerated contact sheets until every crop is clean. Detailed crop
 
 ### Step 4: Build Modular Bilingual / Multilingual HTML Edition
 
-For standard structured builds, prepare a JSON spec and invoke `build_html_from_json` (pass `"target_lang": "zh-CN"` / `"en"` / `"ja"` / ... and optional `"ui_labels"` overrides; figure/prompt fields accept neutral keys `caption`, `glossary`, `title_target`, `title_orig`, `title`, `summary` as well as legacy `*_zh`/`title_en` keys). For dense long papers (30+ tables, multi-panel showcases, complex custom layouts), copy [assets/example_build_skeleton.py](./assets/example_build_skeleton.py) and import helpers directly from [scripts/html_theme.py](./scripts/html_theme.py). Follow [references/pedagogy-and-translation.md](./references/pedagogy-and-translation.md).
+For standard structured builds, keep a portable JSON spec and per-section sources alongside the working assets. Record verified source page, object label and PDF version for each figure, table and equation. See [the build spec examples](./references/build-spec.md). Prepare the spec and invoke `build_html_from_json` (pass `"target_lang": "zh-CN"` / `"en"` / `"ja"` / ... and optional `"ui_labels"` overrides; figure/prompt fields accept neutral keys `caption`, `glossary`, `title_target`, `title_orig`, `title`, `summary` as well as legacy `*_zh`/`title_en` keys). For dense long papers (30+ tables, multi-panel showcases, complex custom layouts), copy [assets/example_build_skeleton.py](./assets/example_build_skeleton.py) and import helpers directly from [scripts/html_theme.py](./scripts/html_theme.py). Follow [references/pedagogy-and-translation.md](./references/pedagogy-and-translation.md).
 
 Key engineering rules:
 
@@ -106,7 +99,7 @@ Key engineering rules:
 - Avoid unescaped double braces `{{` outside explicit JSON snippets and write literal dollar prices cleanly (e.g., `$14.99`, not `\$14.99`).
 - Split massive papers (>40 pages) into modular Python builders (`part1_tables.py`, `part2_prompts.py`, `build_html.py`).
 
-### Step 5: Automated QA Validation
+### Step 5: HTML Audit and Source Review
 
 Run `audit_html` (CLI or MCP tool) against the finished HTML output:
 
@@ -122,3 +115,6 @@ Verify output prints `RESULT: PASS` with:
 - `BAD_GRID_TABLES=[]` (strict rectangular `colspan`×`rowspan` coverage check)
 - `STRAY_XML=[]`, `DOUBLE_BRACES=0`, `BACKSLASH_DOLLARS=0`
 - `JS_FAILURES=[]`
+
+
+After this structural audit, compare the edition to the original PDF independently. Review complete figure and table captions, numerical units and denominators, claim strength and the boundary between author statements and editorial notes. Log unresolved or unreviewed objects in the separate review report rather than presenting an audit PASS as translation certification. For full editions, match the source inventory of sections, figures, tables and appendices before reporting coverage.
