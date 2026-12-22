@@ -9,6 +9,7 @@ import io
 import json
 import re
 from pathlib import Path
+from urllib.parse import urlsplit
 
 try:
     from .source_notes import source_note
@@ -183,7 +184,7 @@ figcaption.fig-cap strong { color: var(--text); }
   position: sticky; inset-inline-start: 0; z-index: 1;
   background: var(--surface-2); min-inline-size: 9em;
 }
-.table-scroll:focus-visible, summary:focus-visible {
+.table-scroll:focus-visible, summary:focus-visible, button.btn:focus-visible, .toc-list a:focus-visible {
   outline: 2px solid currentColor; outline-offset: 2px;
 }
 @media print {
@@ -271,11 +272,20 @@ ol.ref-list a { color: var(--accent); word-break: break-all; }
 """
 
 
-def encode_png(path: Path, *, optimize: bool = False) -> str:
-    """Keep PNG unless a smaller lossless WebP preserves the source pixels."""
+_IMAGE_EXT_MIME: dict[str, str] = {
+    ".png": "png",
+    ".jpg": "jpeg",
+    ".jpeg": "jpeg",
+    ".webp": "webp",
+}
+
+
+def encode_image(path: Path, *, optimize: bool = False) -> str:
+    """Encode PNG/JPEG/WebP as offline data URI; for PNG, optionally substitute smaller pixel-identical lossless WebP."""
     payload = path.read_bytes()
-    fmt = "png"
-    if optimize:
+    ext = path.suffix.lower()
+    fmt = _IMAGE_EXT_MIME.get(ext, "png")
+    if optimize and fmt == "png":
         from PIL import Image, features
 
         if features.check("webp"):
@@ -295,10 +305,37 @@ def encode_png(path: Path, *, optimize: bool = False) -> str:
     return f"data:image/{fmt};base64," + base64.b64encode(payload).decode("ascii")
 
 
+def encode_png(path: Path, *, optimize: bool = False) -> str:
+    """Keep PNG unless a smaller lossless WebP preserves the source pixels."""
+    return encode_image(path, optimize=optimize)
+
+
+def load_b64_dir_with_paths(
+    figs_dir: Path, skip_prefix: str = "_verify", *, optimize: bool = False
+) -> tuple[dict[str, str], dict[str, Path]]:
+    """Encode PNG/JPEG/WebP assets keyed by stem, rejecting ambiguous duplicate stems across formats."""
+    out: dict[str, str] = {}
+    paths: dict[str, Path] = {}
+    for p in sorted(figs_dir.iterdir()):
+        if not p.is_file() or p.suffix.lower() not in _IMAGE_EXT_MIME:
+            continue
+        if skip_prefix and p.name.startswith(skip_prefix):
+            continue
+        if p.stem in paths:
+            raise ValueError(
+                f"Ambiguous duplicate figure stem {p.stem!r} in {figs_dir}: "
+                f"{paths[p.stem].name} vs {p.name}; remove one or rename so stems are unique."
+            )
+        resolved = p.resolve()
+        paths[p.stem] = resolved
+        out[p.stem] = encode_image(resolved, optimize=optimize)
+    return out, paths
+
+
 def load_b64_dir(figs_dir: Path, skip_prefix: str = "_verify", *, optimize: bool = False) -> dict[str, str]:
-    """Encode PNG assets as offline image data URIs keyed by filename stem."""
-    return {p.stem: encode_png(p, optimize=optimize) for p in sorted(figs_dir.glob("*.png"))
-            if not skip_prefix or not p.name.startswith(skip_prefix)}
+    """Encode PNG/JPEG/WebP assets as offline image data URIs keyed by filename stem."""
+    out, _ = load_b64_dir_with_paths(figs_dir, skip_prefix=skip_prefix, optimize=optimize)
+    return out
 
 
 def ico_img(b64: dict[str, str], name: str, alt: str = "", cls: str = "ico") -> str:
@@ -311,6 +348,7 @@ def fig_html(
     max_w: str = "100%", *, source: dict | None = None, alt: str = "",
     lazy: bool = False, glossary_label: str = "Reading notes",
     collapsible_glossary: bool = False,
+    original_caption_label: str = "Original caption",
 ) -> str:
     if not glossary_zh:
         glo = ""
@@ -325,7 +363,7 @@ def fig_html(
         f'<figure class="fig-box" id="{escaped_id}">'
         f'<div class="fig-frame"><img src="{b64[key]}" alt="{alt_text}"'
         f'{loading} style="max-width:{html.escape(max_w, quote=True)};"></div>'
-        f'<figcaption class="fig-cap">{cap_zh}{source_note(source)}</figcaption>'
+        f'<figcaption class="fig-cap">{cap_zh}{source_note(source, original_caption_label=original_caption_label)}</figcaption>'
         f'{glo}</figure>'
     )
 
@@ -333,6 +371,7 @@ def fig_html(
 def wrap_tbl(
     tid: str, caption_zh: str, table_inner: str, note_html: str = "", *,
     source: dict | None = None, scroll: bool = False,
+    original_caption_label: str = "Original caption",
 ) -> str:
     n = f'<div class="tbl-note">{note_html}</div>' if note_html else ""
     anchor = html.escape(tid, quote=True)
@@ -341,7 +380,7 @@ def wrap_tbl(
         table = f'<div class="table-scroll" role="region" tabindex="0" aria-labelledby="{anchor}-caption">{table}</div>'
     return (
         f'<div class="table-wrap" id="{anchor}">'
-        f'<div class="tbl-cap" id="{anchor}-caption">{caption_zh}{source_note(source)}</div>'
+        f'<div class="tbl-cap" id="{anchor}-caption">{caption_zh}{source_note(source, original_caption_label=original_caption_label)}</div>'
         f'{table}{n}</div>'
     )
 
@@ -378,12 +417,13 @@ def num_cell(val_str: str) -> str:
 
 def eq_row(
     formula_html: str, eq_num: str, *, anchor: str = "", source: dict | None = None,
+    original_caption_label: str = "Original caption",
 ) -> str:
     row = f'<div class="eq-row"><span>{formula_html}</span><span class="eq-num">({html.escape(eq_num)})</span></div>'
     if not anchor and not source:
         return row
     identifier = f' id="{html.escape(anchor, quote=True)}"' if anchor else ""
-    return f'<div{identifier}>{row}{source_note(source)}</div>'
+    return f'<div{identifier}>{row}{source_note(source, original_caption_label=original_caption_label)}</div>'
 
 
 UI_LOCALES: dict[str, dict[str, str]] = {
@@ -396,6 +436,8 @@ UI_LOCALES: dict[str, dict[str, str]] = {
         "orig_expand_all": "展开全部英文原提示",
         "orig_collapse_all": "收起全部英文原提示",
         "orig_summary_prefix": "展开原文英文模板",
+        "orig_caption_label": "查看原文题注",
+        "glossary_label": "读图提示",
         "paren_open": "（",
         "paren_close": "）",
         "ref_link_label": "[链接]",
@@ -416,6 +458,8 @@ UI_LOCALES: dict[str, dict[str, str]] = {
         "orig_expand_all": "展開全部原文提示",
         "orig_collapse_all": "收起全部原文提示",
         "orig_summary_prefix": "展開原文範本",
+        "orig_caption_label": "檢視原文題注",
+        "glossary_label": "讀圖提示",
         "paren_open": "（",
         "paren_close": "）",
         "ref_link_label": "[連結]",
@@ -436,6 +480,8 @@ UI_LOCALES: dict[str, dict[str, str]] = {
         "orig_expand_all": "Expand All Original Prompts",
         "orig_collapse_all": "Collapse All Original Prompts",
         "orig_summary_prefix": "Show Original Source Template",
+        "orig_caption_label": "Original caption",
+        "glossary_label": "Reading notes",
         "paren_open": " (",
         "paren_close": ")",
         "ref_link_label": "[Link]",
@@ -456,6 +502,8 @@ UI_LOCALES: dict[str, dict[str, str]] = {
         "orig_expand_all": "原文プロンプトをすべて展開",
         "orig_collapse_all": "原文プロンプトをすべて折りたたむ",
         "orig_summary_prefix": "原文テンプレートを表示",
+        "orig_caption_label": "原文キャプション",
+        "glossary_label": "図の読み方メモ",
         "paren_open": "（",
         "paren_close": "）",
         "ref_link_label": "[リンク]",
@@ -476,6 +524,8 @@ UI_LOCALES: dict[str, dict[str, str]] = {
         "orig_expand_all": "모든 원문 프롬프트 펼치기",
         "orig_collapse_all": "모든 원문 프롬프트 접기",
         "orig_summary_prefix": "원문 템플릿 보기",
+        "orig_caption_label": "원문 캡션",
+        "glossary_label": "그림 해설",
         "paren_open": " (",
         "paren_close": ")",
         "ref_link_label": "[링크]",
@@ -496,6 +546,8 @@ UI_LOCALES: dict[str, dict[str, str]] = {
         "orig_expand_all": "Tout déplier (prompts)",
         "orig_collapse_all": "Tout replier (prompts)",
         "orig_summary_prefix": "Afficher le modèle original",
+        "orig_caption_label": "Légende originale",
+        "glossary_label": "Notes de lecture",
         "paren_open": " (",
         "paren_close": ")",
         "ref_link_label": "[Lien]",
@@ -516,6 +568,8 @@ UI_LOCALES: dict[str, dict[str, str]] = {
         "orig_expand_all": "Alle Original-Prompts ausklappen",
         "orig_collapse_all": "Alle Original-Prompts einklappen",
         "orig_summary_prefix": "Originalvorlage anzeigen",
+        "orig_caption_label": "Originalbildunterschrift",
+        "glossary_label": "Lesehinweise",
         "paren_open": " (",
         "paren_close": ")",
         "ref_link_label": "[Link]",
@@ -536,6 +590,8 @@ UI_LOCALES: dict[str, dict[str, str]] = {
         "orig_expand_all": "Expandir todos los prompts",
         "orig_collapse_all": "Contraer todos los prompts",
         "orig_summary_prefix": "Ver plantilla original",
+        "orig_caption_label": "Leyenda original",
+        "glossary_label": "Notas de lectura",
         "paren_open": " (",
         "paren_close": ")",
         "ref_link_label": "[Enlace]",
@@ -556,6 +612,8 @@ UI_LOCALES: dict[str, dict[str, str]] = {
         "orig_expand_all": "Expandir todos os prompts",
         "orig_collapse_all": "Recolher todos os prompts",
         "orig_summary_prefix": "Ver modelo original",
+        "orig_caption_label": "Legenda original",
+        "glossary_label": "Notas de leitura",
         "paren_open": " (",
         "paren_close": ")",
         "ref_link_label": "[Link]",
@@ -576,6 +634,8 @@ UI_LOCALES: dict[str, dict[str, str]] = {
         "orig_expand_all": "Развернуть все оригиналы",
         "orig_collapse_all": "Свернуть все оригиналы",
         "orig_summary_prefix": "Показать оригинал шаблона",
+        "orig_caption_label": "Оригинальная подпись",
+        "glossary_label": "Пояснения к рисунку",
         "paren_open": " (",
         "paren_close": ")",
         "ref_link_label": "[Ссылка]",
@@ -596,6 +656,8 @@ UI_LOCALES: dict[str, dict[str, str]] = {
         "orig_expand_all": "توسيع جميع النصوص الأصلية",
         "orig_collapse_all": "طي جميع النصوص الأصلية",
         "orig_summary_prefix": "عرض القالب الأصلي",
+        "orig_caption_label": "التعليق الأصلي",
+        "glossary_label": "ملاحظات القراءة",
         "paren_open": " (",
         "paren_close": ")",
         "ref_link_label": "[رابط]",
@@ -631,22 +693,55 @@ _LANG_ALIASES: dict[str, str] = {
 _RTL_PREFIXES = ("ar", "he", "iw", "fa", "ur", "ps", "sd", "ug", "yi")
 
 
+_BCP47_TAG_RE = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{1,8})*$")
+_FRIENDLY_LANG_ALIASES: dict[str, str] = {
+    "chinese": "zh-CN",
+    "english": "en",
+    "japanese": "ja",
+    "korean": "ko",
+    "french": "fr",
+    "german": "de",
+    "spanish": "es",
+    "portuguese": "pt",
+    "russian": "ru",
+    "arabic": "ar",
+}
+
+
 def resolve_ui_strings(target_lang: str = "zh-CN", ui_labels: dict[str, str] | None = None) -> dict[str, str]:
-    """Return localized UI chrome labels for target_lang, falling back cleanly and applying custom overrides."""
+    """Return localized UI chrome labels for target_lang while preserving valid BCP-47 html_lang tags."""
     raw = (target_lang or "zh-CN").strip()
     norm = raw.lower().replace("_", "-")
+    parts = [p for p in norm.split("-") if p]
+    primary = parts[0] if parts else "zh"
+
     canonical = _LANG_ALIASES.get(norm)
     if canonical is None:
-        if raw in UI_LOCALES:
+        if primary == "zh":
+            subtags = parts[1:]
+            # Explicit script subtag (Hans / Hant) takes precedence over region (TW / HK / MO / CN).
+            if "hans" in subtags:
+                canonical = "zh-CN"
+            elif "hant" in subtags:
+                canonical = "zh-TW"
+            elif any(p in ("tw", "hk", "mo") for p in subtags):
+                canonical = "zh-TW"
+            else:
+                canonical = "zh-CN"
+        elif raw in UI_LOCALES:
             canonical = raw
         else:
-            primary = norm.split("-", 1)[0]
             canonical = _LANG_ALIASES.get(primary) or (primary if primary in UI_LOCALES else "")
 
     base = dict(UI_LOCALES[canonical]) if canonical else dict(UI_LOCALES["en"])
-    if not canonical and raw:
+    if norm in _FRIENDLY_LANG_ALIASES:
+        base["html_lang"] = _FRIENDLY_LANG_ALIASES[norm]
+    elif raw and _BCP47_TAG_RE.fullmatch(raw.replace("_", "-")):
+        # Preserve specific BCP-47 tags such as zh-Hant-TW, en-GB, or en-US-u-ca-gregory.
+        base["html_lang"] = raw.replace("_", "-")
+    elif not canonical and raw:
         base["html_lang"] = raw
-        primary = norm.split("-", 1)[0]
+    if not canonical and raw:
         base["dir"] = "rtl" if primary in _RTL_PREFIXES else "ltr"
     if ui_labels:
         for k, v in ui_labels.items():
@@ -682,6 +777,79 @@ def prompt_card_html(
     )
 
 
+def _is_safe_href(url: str) -> bool:
+    """Allow only safe external link schemes (http, https, mailto) without embedded credentials."""
+    try:
+        parts = urlsplit(url.strip())
+    except ValueError:
+        return False
+    if parts.scheme in ("http", "https"):
+        return bool(parts.hostname) and parts.username is None and parts.password is None
+    if parts.scheme == "mailto":
+        return bool(parts.path)
+    return False
+
+
+_TRAILING_URL_PUNCT = set(".,;:!?，。；：！？、》】」』\"'`“”‘’")
+_DELIM_CLOSE_TO_OPEN = {")": "(", "）": "（", "]": "[", "}": "{"}
+
+
+def _trim_unbalanced_delims(raw: str) -> tuple[str, str]:
+    """Truncate a bare URL token at the first unmatched closing bracket/paren (handles tight CJK prose after `）`)."""
+    counts = {o: 0 for o in _DELIM_CLOSE_TO_OPEN.values()}
+    for idx, ch in enumerate(raw):
+        if ch in counts:
+            counts[ch] += 1
+        elif ch in _DELIM_CLOSE_TO_OPEN:
+            op = _DELIM_CLOSE_TO_OPEN[ch]
+            if counts[op] > 0:
+                counts[op] -= 1
+            else:
+                return raw[:idx], raw[idx:]
+    return raw, ""
+
+
+def _linkify_raw_text(raw_text: str) -> str:
+    """Linkify bare http(s) URLs in raw text before escaping once, preserving IPv6 brackets, internal apostrophes, path colons, and balanced ASCII/full-width parens."""
+    # Keep `）` and `：` inside the candidate match so balanced internal full-width parens (`/词（注）/next`)
+    # and MediaWiki/CJK path colons (`/wiki/专题：研究/附录`) remain intact, while trailing `：` and
+    # unmatched closing delimiters are stripped cleanly afterwards.
+    url_re = re.compile(r"https?://[^\s<>\"`“”‘’》】」』，。；！？、]+", re.IGNORECASE)
+    out: list[str] = []
+    pos = 0
+    for m in url_re.finditer(raw_text):
+        out.append(html.escape(raw_text[pos:m.start()]))
+        raw, trail = _trim_unbalanced_delims(m.group(0))
+        while raw:
+            last = raw[-1]
+            if last in _TRAILING_URL_PUNCT:
+                trail = last + trail
+                raw = raw[:-1]
+            elif last == ")" and raw.count(")") > raw.count("("):
+                trail = ")" + trail
+                raw = raw[:-1]
+            elif last == "）" and raw.count("）") > raw.count("（"):
+                trail = "）" + trail
+                raw = raw[:-1]
+            elif last == "]" and raw.count("]") > raw.count("["):
+                trail = "]" + trail
+                raw = raw[:-1]
+            elif last == "}" and raw.count("}") > raw.count("{"):
+                trail = "}" + trail
+                raw = raw[:-1]
+            else:
+                break
+        if raw and _is_safe_href(raw):
+            href_esc = html.escape(raw, quote=True)
+            txt_esc = html.escape(raw)
+            out.append(f'<a href="{href_esc}" target="_blank" rel="noopener noreferrer">{txt_esc}</a>{html.escape(trail)}')
+        else:
+            out.append(html.escape(m.group(0)))
+        pos = m.end()
+    out.append(html.escape(raw_text[pos:]))
+    return "".join(out)
+
+
 def build_references_html(
     refs: list[dict],
     target_lang: str = "zh-CN",
@@ -690,13 +858,12 @@ def build_references_html(
     """Render hyperlinked references list with stable #ref-N anchors and arXiv auto-linking."""
     ui = resolve_ui_strings(target_lang, ui_labels)
     link_lbl = html.escape(ui["ref_link_label"])
-    url_re = re.compile(r"https?://[^\s<>\"]+")
     arxiv_re = re.compile(r"arXiv:(\d{4}\.\d{4,5}(?:v\d+)?)", re.IGNORECASE)
+
     items: list[str] = []
     for idx, r in enumerate(refs, start=1):
         raw_text = r["text"]
-        txt = html.escape(raw_text)
-        uris = list(r.get("uris") or [])
+        uris = [u.strip() for u in (r.get("uris") or []) if isinstance(u, str) and _is_safe_href(u)]
         m_arxiv = arxiv_re.search(raw_text)
         if m_arxiv:
             arxiv_url = f"https://arxiv.org/abs/{m_arxiv.group(1)}"
@@ -706,11 +873,7 @@ def build_references_html(
             f' <a href="{html.escape(u, quote=True)}" target="_blank" rel="noopener noreferrer">{link_lbl}</a>'
             for u in uris
         ]
-        if not links:
-            txt = url_re.sub(
-                lambda m: f'<a href="{m.group(0)}" target="_blank" rel="noopener noreferrer">{m.group(0)}</a>',
-                txt,
-            )
+        txt = html.escape(raw_text) if links else _linkify_raw_text(raw_text)
         items.append(f'<li id="ref-{idx}">{txt}{"".join(links)}</li>')
     return '<ol class="ref-list">\n' + "\n".join(items) + "\n</ol>"
 
@@ -724,19 +887,26 @@ def build_topbar_js(
     ui = resolve_ui_strings(target_lang, ui_labels)
     template = r"""(function() {
   var root = document.documentElement;
-  var themeBtn = document.getElementById('theme-toggle');
-  var origBtn = document.getElementById('toggle-orig');
-  var tocBtn = document.getElementById('toc-toggle');
+  var themeBtn = document.querySelector('.top-actions button#theme-toggle');
+  var origBtn = __ORIG_COUNT__ > 0 ? document.querySelector('.top-actions button#toggle-orig') : null;
+  var tocBtn = document.querySelector('.top-actions button#toc-toggle');
   var allOrigOpen = false;
   var THEME_KEY = __THEME_KEY__;
   var TOC_KEY = __TOC_KEY__;
   var EXPAND_LBL = __EXPAND_LBL__;
   var COLLAPSE_LBL = __COLLAPSE_LBL__;
 
-  if (localStorage.getItem(THEME_KEY) === 'dark') {
+  function getStore(k) {
+    try { return window.localStorage.getItem(k); } catch (e) { return null; }
+  }
+  function setStore(k, v) {
+    try { window.localStorage.setItem(k, v); } catch (e) {}
+  }
+
+  if (getStore(THEME_KEY) === 'dark') {
     root.setAttribute('data-theme', 'dark');
   }
-  if (localStorage.getItem(TOC_KEY) === '1') {
+  if (getStore(TOC_KEY) === '1') {
     document.body.classList.add('toc-collapsed');
   }
   if (themeBtn) {
@@ -744,13 +914,13 @@ def build_topbar_js(
       var next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
       if (next === 'dark') root.setAttribute('data-theme', 'dark');
       else root.removeAttribute('data-theme');
-      localStorage.setItem(THEME_KEY, next);
+      setStore(THEME_KEY, next);
     });
   }
   if (tocBtn) {
     tocBtn.addEventListener('click', function() {
       var c = document.body.classList.toggle('toc-collapsed');
-      localStorage.setItem(TOC_KEY, c ? '1' : '0');
+      setStore(TOC_KEY, c ? '1' : '0');
     });
   }
   if (origBtn) {
@@ -782,7 +952,8 @@ def build_topbar_js(
 })();"""
     sfx = f" ({orig_count})" if orig_count > 0 else ""
     return (
-        template.replace("__THEME_KEY__", json.dumps(f"{storage_prefix}_theme"))
+        template.replace("__ORIG_COUNT__", str(int(orig_count)))
+        .replace("__THEME_KEY__", json.dumps(f"{storage_prefix}_theme"))
         .replace("__TOC_KEY__", json.dumps(f"{storage_prefix}_toc_collapsed"))
         .replace("__EXPAND_LBL__", json.dumps(ui["orig_expand_all"], ensure_ascii=False))
         .replace("__COLLAPSE_LBL__", json.dumps(ui["orig_collapse_all"], ensure_ascii=False))

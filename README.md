@@ -1,56 +1,105 @@
+<div align="center">
+
 # paper-to-zh-html
 
-> **Cross-Harness Agent Skill & MCP Server: Turn academic PDFs into self-contained, offline, learner-friendly HTML reading editions in Chinese (default) or any target language.**  
-> **跨平台 Agent Skill & MCP Server：将任意学术论文 PDF 拆解、精译或导读重构为自包含离线交互式精读 HTML（默认中文，支持任意目标语言与同语言交互式精读版）。**
+**Turn dense academic PDFs into self-contained, offline, learner-friendly HTML reading editions.**<br/>
+将任意学术论文 PDF 拆解、忠实精译或导读重构为单文件离线交互式精读 HTML（默认简体中文，支持 11+ 目标语言与同语言交互式精读）。
 
-[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](#prerequisites)
-[![MCP 1.0 Compatible](https://img.shields.io/badge/MCP-stdio%20JSON--RPC%202.0-purple.svg)](#mcp-server-setup-cross-harness)
-[![Agent Skills Compatible](https://img.shields.io/badge/Agent%20Skills-SKILL.md-teal.svg)](#skill-installation-cross-harness)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-2563eb?style=flat-square)](#prerequisites)
+[![Agent Skills](https://img.shields.io/badge/Agent%20Skills-SKILL.md-0d9488?style=flat-square)](#skill-installation)
+[![MCP JSON-RPC 2.0](https://img.shields.io/badge/MCP-stdio%20JSON--RPC%202.0-4f46e5?style=flat-square)](#mcp-server-setup)
+[![License: MIT](https://img.shields.io/badge/License-MIT-475569?style=flat-square)](LICENSE)
 
-## PDF vs. HTML 阅读版
+[Visual Demo](#visual-demo) · [Feature Highlights](#feature-highlights) · [Why It Matters](#why-paper-to-zh-html) · [Pipeline](#5-stage-pipeline) · [Install](#skill-installation) · [MCP Setup](#mcp-server-setup) · [CLI](#cli-usage)
 
-[Reflexion 图 2](https://arxiv.org/pdf/2303.11366v4#page=4) 的同图对照。HTML 版保留原图，加入章节导航、中文题注和原文页码链接。
+</div>
 
-| Original PDF · 原论文 | Reading edition · 中文精读版 |
-| --- | --- |
-| [![Reflexion 原论文第 4 页](assets/demo/reflexion-pdf.webp)](https://arxiv.org/pdf/2303.11366v4#page=4) | [![Reflexion 中文 HTML 精读版](assets/demo/reflexion-html.webp)](assets/demo/reflexion-html.webp) |
+---
 
-## Why This Exists
+## Visual Demo
 
-Reading 30–100+ page multi-agent / LLM benchmark PDFs in raw two-column layout hurts comprehension due to page jumping, unlinked citations, dense tables without visual annotations, and multi-page prompt appendices.
+Real `v1.1.0` output built directly from Google DeepMind's **[AlphaEvolve (`arXiv:2506.13131v1`, 2025)](https://arxiv.org/pdf/2506.13131v1#page=4)** — a **276 KB single-file offline HTML** with strict Content Security Policy (`default-src 'none'; img-src data:`), zero external requests, preserved vector figures, clickable PDF page locators, and clearly separated learner callouts.
 
-This repository packages BOTH:
-1. **A Universal Agent Skill (`SKILL.md`)** compatible with Claude Code, OpenAI Codex CLI, Cursor, Gemini CLI, OpenCode, and Antigravity.
-2. **A Zero-MCP-SDK-Dependency Stdio MCP Server (`scripts/mcp_server.py`)** written in pure Python stdlib JSON-RPC 2.0 (supporting both newline-delimited MCP stdio and `Content-Length` framing) exposing **9 tools**, **1 workflow prompt**, and **4 documentation resources**.
+[![Before & After: AlphaEvolve Original PDF p.4 vs. Interactive HTML Reading Edition](assets/demo/alphaevolve-hero.webp)](assets/demo/alphaevolve-hero.webp)
 
-## Capabilities (5-Stage Pipeline)
+<p align="center">
+  <sub>
+    <strong>Left:</strong> Raw <a href="https://arxiv.org/pdf/2506.13131v1#page=4">AlphaEvolve PDF (p. 4)</a> ·
+    <strong>Right:</strong> Offline <code>alphaevolve_zh.html</code> with sticky TOC, faithful Chinese caption, expandable original caption, PDF page anchor, and separated <code>读图要点</code> callout. Click image for full resolution.
+  </sub>
+</p>
 
-1. **`inspect_pdf` / `read_pdf_text_slice`**: Dump paged text, outline ToC, hyperlinks, column-classified Figure/Table/Box captions (`line_assets.json`), and preview PNGs.
-2. **`extract_styled_tables` / `extract_prompt_boxes` / `extract_references`**: Recover vector details that plain `pdftotext` loses—table underlines (`U`), highlight fills (`HL`), muted zeros (`~`), arrows (`▲`/`▼`), outcome icons (`✓`/`✗`/`⏱`), bordered prompt boxes with preserved indentation, and 1-col/2-col hanging-indented hyperlinked bibliography entries (with multilingual References/Appendix heading recognition).
-3. **`crop_figures_auto` / `crop_from_manifest`**: Auto-crop figures above captions within column prose ceilings and tile all crops onto `_verify_sheet_*.png` contact sheets for fast visual QA.
-4. **`html_theme.py` / `build_html_from_json` (Multi-Language Ready)**: Shared light/dark/print CSS, sticky collapsible sidebar TOC, global prompt-toggle (`#toggle-orig`), base64-only `<img>` inside white-backed `.fig-frame` cards, strict CSP (`default-src 'none'; ... img-src data:`), and beginner `.note` / `.fig-glossary` boxes. Defaults to **Simplified Chinese (`zh-CN`)** for full backward compatibility, and supports **`target_lang`** (`zh-CN`, `zh-TW`, `en`, `ja`, `ko`, `fr`, `de`, `es`, `pt`, `ru`, `ar` with automatic `dir="rtl"`, plus custom `ui_labels` overrides for any language—including turning dense English PDFs into same-language `en` interactive reading editions!).
-5. **`audit_html`**: Automated QA gate verifying `<html lang>`, CSP, duplicate IDs, internal `#anchor` links, base64-only images + PIL decode verification, rectangular `colspan`×`rowspan` check on every `<table>`, unescaped XML tags, stray braces/`\$`, and JS syntax via `node --check`.
+---
+
+## Feature Highlights
+
+### Dark Mode & White-Backed Scientific Figures
+
+Scientific plots and architecture diagrams are embedded as base64 data URIs inside crisp white `.fig-frame` cards, preventing dark-mode inversion artifacts while keeping learner walkthroughs (`读图要点`) visually separated from faithful translations.
+
+[![Dark Mode Showcase: AlphaEvolve Figure 5 on White-Backed Frame](assets/demo/alphaevolve-dark.webp)](assets/demo/alphaevolve-dark.webp)
+
+### Vector-Faithful Scientific Tables
+
+Plain `pdftotext` flattens visual table semantics. `extract_tables_and_boxes.py` inspects PyMuPDF vector drawings and text runs to preserve **bold**, <u>underlines (`U`)</u>, highlight fills (`HL`), muted zeros (`~`), directional deltas (`▲`/`▼`), outcome glyphs (`✓`/`✗`/`⏱`), footnotes, and clickable `[N]` bibliography links.
+
+[![Vector-Faithful Table Showcase: AlphaEvolve Table 2 Strassen 49 to 48](assets/demo/alphaevolve-table.webp)](assets/demo/alphaevolve-table.webp)
+
+### Collapsible Appendix Prompt Cards
+
+Multi-page system prompts and `tcolorbox` code listings are converted into scannable structural summaries paired with expandable verbatim English templates—plus a single header button (`展开全部英文原提示`) to toggle every prompt across the paper at once.
+
+[![Collapsible Prompt Cards Showcase: AlphaEvolve Figure 3(b) and 3(c)](assets/demo/alphaevolve-prompts.webp)](assets/demo/alphaevolve-prompts.webp)
+
+---
+
+## Why `paper-to-zh-html`?
+
+Reading 30–100+ page LLM / benchmark papers in raw two-column PDFs breaks focus through constant page-jumping, unlinked citations, flattened benchmark tables, and massive prompt appendices.
+
+| Dimension | Raw Academic PDF | Generic PDF / LLM Translation | `paper-to-zh-html` |
+| :--- | :--- | :--- | :--- |
+| **Figures & Layout** | Two-column jumping; cramped margins | Often drops or mis-crops subpanels | Column-aware auto/manifest cropping + `_verify_sheet_*.png` visual QA + white-backed `.fig-frame` |
+| **Dense Tables** | Static; hard to scan across pages | Loses bold/underlines/highlight fills/arrows | Vector-extracted `U` / `HL` / `~` / `▲▼` / `✓✗⏱` + HTML5 grid audit |
+| **Citations & Prompts** | Unlinked footnotes; multi-page prompt walls | Walls of translated prompt text | Clickable `[N]` → `#ref-N` links + collapsible verbatim prompt cards with global toggle |
+| **Pedagogy vs. Fidelity** | No reading aids | Mixes paraphrasing with translation | Strictly separated faithful translation + distinct learner `.note` / `.fig-glossary` callouts + 1-based PDF page locators |
+| **Portability & QA** | Requires PDF viewer | External CDN / broken images | 100% offline single HTML, strict CSP, Light/Dark/Print CSS, automated `audit_html.py` gate |
+
+This repository ships **both**:
+1. **A Universal Agent Skill ([`SKILL.md`](SKILL.md))** compatible with Claude Code, OpenAI Codex CLI, Cursor, Gemini CLI, OpenCode, WorkBuddy, and Antigravity.
+2. **A Zero-SDK Stdio MCP Server ([`scripts/mcp_server.py`](scripts/mcp_server.py))** built on pure Python stdlib JSON-RPC 2.0 (supporting both newline-delimited stdio and `Content-Length` framing) exposing **9 tools**, **1 workflow prompt**, and **5 documentation resources**.
+
+---
+
+## 5-Stage Pipeline
+
+| Stage | Scripts / MCP Tools | What It Does |
+| :--- | :--- | :--- |
+| **1. Inspect** | `inspect_pdf.py` · `inspect_pdf` · `read_pdf_text_slice` | Extracts paged text, outline ToC, hyperlinks, column-classified Figure/Table/Box coordinates (`line_assets.json`), preview PNGs, and scanned-PDF warnings. |
+| **2. Extract Cues** | `extract_tables_and_boxes.py` · `extract_styled_tables` · `extract_prompt_boxes` · `extract_references` | Recovers vector table annotations (`U`/`HL`/`~`/`▲`/`▼`/`✓`/`✗`/`⏱`), bordered prompt boxes with preserved indentation, and 1-col/2-col hyperlinked references. |
+| **3. Crop & QA** | `crop_and_verify_assets.py` · `crop_figures_auto` · `crop_from_manifest` | Auto-crops figures within column prose ceilings (or exact manual manifests) and tiles crops onto `_verify_sheet_*.png` contact sheets for fast visual inspection. |
+| **4. Assemble HTML** | `build_html.py` · `html_theme.py` · `source_notes.py` · `build_html_from_json` | Compiles a single offline HTML with Light/Dark/Print CSS, sticky collapsible TOC, strict CSP, base64 figures, **11+ built-in locales** (`zh-CN` default, `zh-TW`, `en`, `ja`, `ko`, `fr`, `de`, `es`, `pt`, `ru`, `ar` with `dir="rtl"`), and custom `ui_labels` overrides. |
+| **5. Audit Gate** | `audit_html.py` · `audit_html` | Runs automated QA checks on `<html lang>`, CSP, duplicate IDs, broken `#anchor` links, base64 image decode, rectangular `colspan`×`rowspan` grids, stray XML tags / braces, and JS syntax via `node --check`. |
 
 ---
 
 ## Prerequisites
 
-Python >= 3.10 with `pymupdf` and `pillow`:
+Python **>= 3.10** with `pymupdf` and `pillow`:
 
 ```bash
 pip install -r requirements.txt
-# Or install package cleanly in editable mode (exposes `paper-to-zh-html-mcp` CLI):
+# Or install cleanly in editable mode (also registers `paper-to-zh-html-mcp`):
 pip install -e .
 ```
 
-*(Note: `scripts/mcp_server.py` boots with pure Python stdlib and needs zero external MCP SDK packages; `pymupdf` and `pillow` are loaded when running PDF/image tools.)*
+> **Note:** `scripts/mcp_server.py` boots with pure Python stdlib and requires zero external MCP SDK packages; `pymupdf` and `pillow` are loaded when running PDF/image tools. This repository's code is MIT-licensed; `pymupdf` is a third-party runtime dependency dual-licensed under AGPL / commercial terms by Artifex.
 
 ---
 
-## Skill Installation (Cross-Harness)
+## Skill Installation
 
-Clone this repository into the Skill discovery path of your harness:
+Clone this repository into the skill discovery directory for your agent harness:
 
 | Harness | Personal / Global Skill Path | Project / Workspace Skill Path |
 | :--- | :--- | :--- |
@@ -66,28 +115,25 @@ git clone https://github.com/xiaojian-fei/paper-to-zh-html.git /path/to/skills/p
 
 ---
 
-## MCP Server Setup (Cross-Harness)
+## MCP Server Setup
 
-Point any MCP host at `<REPO_DIR>/scripts/mcp_server.py` (or `paper-to-zh-html-mcp` after `pip install -e .`, or `uvx`):
+Point any MCP host at `<REPO_DIR>/scripts/mcp_server.py` (or `paper-to-zh-html-mcp` after `pip install -e .`):
 
-### 1. Claude Code (`.mcp.json` or CLI)
+### Claude Code
 ```bash
 claude mcp add paper-to-zh-html -- python3 /abs/path/to/paper-to-zh-html/scripts/mcp_server.py
 ```
 
-### 2. OpenAI Codex CLI (`~/.codex/config.toml`)
-Ready template: [configs/codex.toml](./configs/codex.toml)
+### OpenAI Codex CLI (`~/.codex/config.toml`)
+Template: [`configs/codex.toml`](configs/codex.toml)
 ```toml
 [mcp_servers.paper-to-zh-html]
 command = "python3"
 args = ["/abs/path/to/paper-to-zh-html/scripts/mcp_server.py"]
 ```
 
-### 3. Cursor / Gemini CLI / Antigravity / OpenCode
-Ready template: [configs/mcp_servers.json](./configs/mcp_servers.json)
-- Cursor: `~/.cursor/mcp.json` or `.cursor/mcp.json`
-- Gemini CLI: `~/.gemini/settings.json` (under `"mcpServers"`)
-- Antigravity: `~/.gemini/config/mcp_config.json`
+### Cursor / Gemini CLI / Antigravity
+Template: [`configs/mcp_servers.json`](configs/mcp_servers.json) (`~/.cursor/mcp.json`, `~/.gemini/settings.json`, or `~/.gemini/config/mcp_config.json`)
 ```json
 {
   "mcpServers": {
@@ -99,53 +145,109 @@ Ready template: [configs/mcp_servers.json](./configs/mcp_servers.json)
 }
 ```
 
-### 4. VS Code Copilot (`.vscode/mcp.json`)
-Ready template: [configs/vscode_mcp.json](./configs/vscode_mcp.json)
+<details>
+<summary><strong>More clients: OpenCode, VS Code Copilot, and <code>uvx</code> zero-clone</strong></summary>
 
-### 5. Zero-Clone Run via `uvx`
+#### OpenCode (`opencode.json`)
+```json
+{
+  "mcp": {
+    "servers": {
+      "paper-to-zh-html": {
+        "type": "local",
+        "command": ["python3", "/abs/path/to/paper-to-zh-html/scripts/mcp_server.py"]
+      }
+    }
+  }
+}
+```
+
+#### VS Code Copilot (`.vscode/mcp.json`)
+Use [`configs/vscode_mcp.json`](configs/vscode_mcp.json).
+
+#### Zero-Clone Run via `uvx`
 ```bash
 uvx --from git+https://github.com/xiaojian-fei/paper-to-zh-html paper-to-zh-html-mcp
 ```
+
+</details>
 
 ---
 
 ## CLI Usage
 
+Every stage script runs standalone with zero MCP server requirement:
+
 ```bash
-python3 scripts/inspect_pdf.py --pdf paper.pdf --out work/ --dpi 180
-python3 scripts/extract_tables_and_boxes.py tables --pdf paper.pdf --pages 5-12 --out work/tables_exact.txt
-python3 scripts/extract_tables_and_boxes.py prompts --pdf paper.pdf --pages 20-27 --prefix "Figure " --out work/prompts.json
-python3 scripts/extract_tables_and_boxes.py refs --pdf paper.pdf --start-page 11 --end-page 14 --out work/refs.json
-python3 scripts/crop_and_verify_assets.py auto --pdf paper.pdf --assets work/line_assets.json --out work/figs/
+python3 scripts/inspect_pdf.py --pdf paper.pdf --out work/paper_slug --dpi 180
+python3 scripts/extract_tables_and_boxes.py tables --pdf paper.pdf --pages 5-12 --out work/paper_slug/tables_exact.txt
+python3 scripts/extract_tables_and_boxes.py prompts --pdf paper.pdf --pages 20-27 --prefix "Figure " --out work/paper_slug/prompts.json
+python3 scripts/extract_tables_and_boxes.py refs --pdf paper.pdf --start-page 11 --end-page 14 --out work/paper_slug/refs.json
+python3 scripts/crop_and_verify_assets.py auto --pdf paper.pdf --assets work/paper_slug/line_assets.json --out work/paper_slug/figs/
+python3 scripts/build_html.py --spec work/paper_slug/edition.json --out PAPER_ZH.html --review-out review.json
 python3 scripts/audit_html.py --html PAPER_ZH.html
 ```
 
-## Directory Layout
+---
+
+## Marketplace Distribution
+
+[`packaging/stage_market.py`](packaging/stage_market.py) stages and validates pure-text distribution bundles tailored to each Agent Skill marketplace (automatically excluding binary `assets/demo/*.webp` previews and validating UTF-8, Python AST, and Markdown links before atomic output):
+
+| Target | Bundle Contents | Key Adaptations |
+| :--- | :--- | :--- |
+| `--target agensi` | 12 pure-text files | Single-file isolated execution: inlines `html_theme.py` + `source_notes.py` into `scripts/build_html.py`, adds `LICENSE.txt`, adapts `SKILL.md` for Agensi on-demand file loading. |
+| `--target workbuddy` | 18 files | Injects all 8 required top-level `SKILL.md` YAML metadata fields + generates `manifest.json`. |
+| `--target skillexchange` | 17 files | Clean pure-text bundle with full CLI + MCP scripts, skeleton template, and references. |
+
+```bash
+python3 packaging/stage_market.py --target agensi --stage-dir /tmp/stage-agensi --zip /tmp/paper-to-zh-html-agensi.zip
+```
+
+---
+
+<details>
+<summary><strong>Directory Layout</strong></summary>
 
 ```text
 paper-to-zh-html/
-├── SKILL.md                          # Universal Agent Skill instructions (CLI + MCP)
-├── README.md                         # Cross-harness installation & documentation
+├── SKILL.md                          # Universal Agent Skill workflow (CLI + MCP)
+├── README.md                         # Showcase & cross-harness documentation
 ├── pyproject.toml                    # PEP 621 package + `paper-to-zh-html-mcp` entrypoint
 ├── requirements.txt                  # pymupdf, pillow
 ├── LICENSE                           # MIT
-├── .gitignore
 ├── configs/
-│   ├── mcp_servers.json              # Claude Code / Cursor / Gemini CLI / Antigravity config
+│   ├── mcp_servers.json              # Cursor / Gemini CLI / Antigravity MCP config
 │   ├── codex.toml                    # OpenAI Codex CLI MCP config
 │   └── vscode_mcp.json               # VS Code Copilot `.vscode/mcp.json` config
 ├── scripts/
 │   ├── __init__.py
-│   ├── mcp_server.py                 # Pure-stdlib stdio JSON-RPC 2.0 MCP server (9 tools, prompt, resources)
-│   ├── inspect_pdf.py                # Paged text, ToC, links, caption coords
+│   ├── mcp_server.py                 # Pure-stdlib stdio JSON-RPC 2.0 MCP server (9 tools, prompt, 5 resources)
+│   ├── inspect_pdf.py                # Paged text, ToC, links, caption coords, scanned-PDF detection
 │   ├── extract_tables_and_boxes.py   # Vector-styled tables, tcolorbox prompts, linked refs
 │   ├── crop_and_verify_assets.py     # Auto & manifest croppers + verification contact sheets
-│   ├── html_theme.py                 # Offline CSS, strict CSP, JS, component builders
+│   ├── build_html.py                 # Standalone JSON-spec HTML builder CLI
+│   ├── source_notes.py               # 1-based PDF page locators & review checklist tracking
+│   ├── html_theme.py                 # Offline CSS, strict CSP, JS, 11+ locale builders
 │   └── audit_html.py                 # Automated DOM, image, table-grid, XML-escape & JS auditor
 ├── references/
-│   ├── layout-and-cropping.md
-│   ├── pedagogy-and-translation.md
-│   └── prompt-cards-and-refs.md
+│   ├── build-spec.md                 # JSON spec schema & independent review workflow
+│   ├── layout-and-cropping.md        # Multi-column cropping & vector cue recovery guide
+│   ├── pedagogy-and-translation.md   # Translation fidelity & learner callouts guide
+│   └── prompt-cards-and-refs.md      # Collapsible prompt cards & hyperlinked refs guide
+├── packaging/
+│   └── stage_market.py               # Non-destructive packager for Agensi / WorkBuddy / SkillExchange
 └── assets/
+    ├── demo/                         # AlphaEvolve (arXiv:2506.13131v1) showcase WebPs
     └── example_build_skeleton.py     # Minimal runnable builder template
 ```
+
+</details>
+
+---
+
+## License & Attribution
+
+- Code & skill assets: [MIT License](LICENSE).
+- Runtime dependency note: `pymupdf` is licensed separately by Artifex under AGPL / commercial terms.
+- Visual showcase excerpts are rendered from Google DeepMind's *AlphaEvolve: A coding agent for scientific and algorithmic discovery* ([arXiv:2506.13131v1](https://arxiv.org/abs/2506.13131), 2025) for technical demonstration purposes.

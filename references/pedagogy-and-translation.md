@@ -1,26 +1,26 @@
-# 学术翻译忠实性、通俗导读与数值核查规范 (Pedagogy & Translation)
+# Translation Fidelity, Learner Notes & Numerical Verification Guide
 
-> 本规范默认以中文 (`zh-CN`) 为目标输出语言，但同样适用于将论文翻译为任何目标语言（如 `ja`、`ko`、`fr`、`de`、`es`、`ar`），或在不翻译的情况下重排英文原论文 (`target_lang="en"`) 制作面向本科生的交互式导读版。
+> Default target language is Simplified Chinese (`zh-CN`), but every rule below applies equally when translating into any other target language (`zh-TW`, `ja`, `ko`, `fr`, `de`, `es`, `pt`, `ru`, `ar`, ...) or when restructuring an English PDF into a same-language study edition (`target_lang="en"`).
 
-## 1. 翻译 / 重构完整度红线
+## 1. Non-Negotiable Fidelity Red Lines
 
-- **绝不删节核心技术细节**：模型具体版本号、API 提供商、采样温度（及退化消融如 `T=0.0`）、上下文窗口限制、分辨率缩放数值、Token/美元账本、种子选取准则、失败异常绕过机制（如误触发安全护栏 4XX 时如何删史重问）与原始脚注均须完整保留/译出。
-- **保留关键术语原词对照**：当目标语言与源论文语言不同（如 `en -> zh-CN` / `ja` / `ko` / `fr`）时，关键概念和专有名词首次出现采用“目标语译名（Original Source Term, 缩写）”，后文保留稳定缩写；表头采用双语或带原词 `title` 悬浮提示，方便读者检索对照原刊与代码库。
-- **区分原文结论与数字微瑕**：若原论文正文中引述的百分比与自己附录大表统计口径略有出入，**严禁悄悄篡改原文或表格数字**，应忠实还原两侧原始文本并在独立注解框 `.note` 中客观标注口径差异。
+- **Never silently omit technical details**: Preserve exact model version strings, API providers, decoding temperatures (including ablations such as `T=0.0`), context window limits, image/resolution scaling constants, token/dollar cost ledgers, seed selection rules, failure-handling workarounds (e.g., pruning history after safety-filter 4XX errors), and all footnotes.
+- **Preserve source terminology on first mention**: When translating across languages (e.g., `en -> zh-CN`, `ja`, `ko`, `fr`), introduce key concepts as `Target Term (Original Source Term, Abbr.)` on first appearance—for example, `自我反思（Reflexion）`—and keep stable abbreviations afterward. Use bilingual table headers or `title` tooltips with original column labels so readers can cross-reference the original paper and codebase.
+- **Do not silently "fix" source discrepancies**: If a percentage quoted in the paper's prose differs slightly from an appendix table, reproduce **both** original numbers faithfully and document the discrepancy objectively inside an independent editorial `.note` box.
 
-## 2. 本科生友好教学注解（`.note` / `.fig-glossary`）
+## 2. Learner-Friendly Pedagogical Notes (`.note` / `.fig-glossary`)
 
-- 面向正在接受科研训练的本科生/研究生阅读体验：先讲清直觉动机与具体输入输出流，再引入专业术语与公式。
-- 严格区分 **“论文原述内容”** 与 **“编者通俗解读/科研视角提示”**——所有补充解释、跨图表串联对比和日常直觉类比必须收拢在 `.note`、`.warn-box`、`.callout-box` 或图表底部的 `.fig-glossary` 栏位中，不混写为原论文主张。
-- 对复杂公式（如目标函数、结构多样性公式、Reward/Entropy 计算），在 `.eq-row` 下紧跟一行通俗拆解（解释分子/分母物理含义与取值边界），不以模块名代替机制说明。
+- Write for senior undergraduates and new researchers: explain the intuition and concrete input/output flow before unpacking formal notation or equations.
+- **Strictly separate author claims from editorial commentary**: Place all intuitive analogies, cross-figure comparisons, and study tips inside `.note`, `.warn-box`, `.callout-box`, or figure-level `.fig-glossary` blocks—never blend editorial opinions into translated author prose.
+- **Unpack dense equations**: Immediately after an `.eq-row` formula (e.g., objective functions, diversity metrics, reward/entropy definitions), add a concise plain-language breakdown explaining the physical meaning and value range of numerator, denominator, and key variables rather than merely restating symbol names.
 
-## 3. 符号与文本排版防错
+## 3. Typography & Dark-Mode Safety
 
-- **深色模式视觉安全**：内嵌白底论文图片与深色文字/黑色小图标在切换到 `[data-theme="dark"]` 时容易黑底融为一体。CSS 中 `.fig-frame` 和 `.ico` 应保留纯净 `#ffffff` 衬底和细边框。
-- **金额与 LaTeX 符号冲突**：HTML 静态正文直接书写 `$14.99`、`~ $3,000`，不要写成 `\$14.99`（在 Markdown 里转义的 backslash 在静态 HTML 中会原样打印出多余反斜杠，且触发 Python 3.12+ `SyntaxWarning`）。
+- **Dark-mode ink visibility**: Paper figures and micro-icons typically have dark strokes on white backgrounds and vanish under `[data-theme="dark"]` if placed on transparent surfaces. Keep `.fig-frame` and `.ico` wrapped on a solid `#ffffff` backing with a subtle border (handled automatically by `scripts/html_theme.py`).
+- **Dollar signs vs. Markdown escapes**: In static HTML prose, write currency literally (`$14.99`, `~ $3,000`), never `\$14.99`. Backslash-escaped dollars print literal backslashes in HTML, trigger Python 3.12+ `SyntaxWarning`, and fail `audit_html.py` (`BACKSLASH_DOLLARS`).
 
-## 4. 独立复核
+## 4. Independent Source Review
 
-- 图表题注逐句核对，特别留意子图枚举之前的总题注。图 5 一类的轨迹示例需区分环境动作、模型思考和环境反馈。
-- 核对统计口径时写出分子、分母和条件事件。百分点、相对增长、标准差和方差不得互换。若数字确实不同且原文未解释，写明未解释。
-- 把核查结果填入 [构建与复核规范](build-spec.md) 中的状态映射。网页审计通过只说明网页结构通过检查。
+- Verify figure and table captions sentence by sentence against the PDF, paying special attention to the lead summary sentence before `(a)/(b)` subfigure enumerations. In agent trajectory examples, distinguish environment observations, model reasoning, actions, and execution feedback clearly.
+- When verifying statistics, state numerator, denominator, and conditioning event explicitly. Never conflate percentage points, relative gain, standard deviation, and variance. If an inconsistency in the source PDF is unexplained, state that it is unexplained.
+- Log completed checks in `review-status.json` as specified in [build-spec.md](./build-spec.md). Passing `audit_html.py` certifies HTML structural integrity—not translation accuracy.

@@ -1,26 +1,28 @@
-# 附录提示词卡片化与参考文献抽取规范 (Prompts & References)
+# Appendix Prompt Cards & Hyperlinked References Guide
 
-## 1. 系统提示与案例文本框提取原则
+## 1. Extracting & Rendering System Prompt / Case Boxes
 
-多智能体/Agent 基准论文通常在附录包含数十条完整英文系统提示模板（往往长达 10–25 页，以 LaTeX `tcolorbox` 或边框矩形渲染）。处理规则如下：
+Multi-agent and LLM benchmark papers often include 10–25 pages of full system prompt templates or trajectory cases inside bordered LaTeX `tcolorbox` frames in the Appendix. Follow this pattern:
 
-1. 使用 `extract_tables_and_boxes.py prompts --prefix "Figure H." ...` 自动定位紧邻标题框上方的封闭边框，导出保留缩进与换行的 JSON；
-2. 每条提示渲染为 `.prompt-card`（参见 `scripts/html_theme.py` 中的 `prompt_card_html`）：
-   - **顶部标题栏**：编号 + 目标语/双语标题 + 右侧条件/角色标签胶囊（如 `互斥 · Always Included / Defuser Only / Expert Only`）；
-   - **上方摘要区**：用目标语言逐条提炼该模块生效条件、关键规则与防错禁令（例如：禁泄 SoM 标记、禁止用列表符号、防提前宣布胜利）；
-   - **下方折叠原件区**：`<details class="orig-toggle">` 内嵌逐字原始语言文本 `<pre class="orig-pre">`，确保全量不丢一字，同时主阅读流紧凑清晰；顶部工具栏 `#toggle-orig` 按钮一键切换所有原件开合（通过 `target_lang` / `ui_labels` 自动本地化按钮文字）。
+1. Run `extract_tables_and_boxes.py prompts --prefix "Figure H." ...` (case-insensitive prefix matching colon, full-width colon, period, or dash captions such as `Figure H.1:`, `Figure H.1.`, or `Figure H.1：`) to locate the enclosing vector box directly above each caption and export indentation-preserved text to JSON. Repeated caption labels are preserved under unique keys (retaining `"label"` on each entry) and reported in `duplicates`; boxes missing an enclosing vector frame are logged in `errors` and reported under `skipped_prompts` during HTML assembly.
+2. Render each prompt with `.prompt-card` (via `prompt_card_html` in `scripts/html_theme.py` or `prompts_json` in `edition.json`):
+   - **Header bar**: Identifier + target-language/bilingual title + role/condition pill badge on the right (e.g., `Always Included`, `Defuser Only`, `Expert Only`, or `p.84`).
+   - **Summary block**: Concise bullet summary in the target language covering activation conditions, key rules, and hard constraints (e.g., do not leak visual markers, forbidden formatting, victory-declaration guards).
+   - **Collapsible verbatim source**: `<details class="orig-toggle">` wrapping verbatim original text inside `<pre class="orig-pre">`, preserving every character while keeping the reading flow compact. The sticky topbar `#toggle-orig` button expands or collapses all prompt cards at once (localized automatically via `target_lang` / `ui_labels`).
 
-## 2. 防 HTML 标签误解析警告
+## 2. Escaping Agent XML Tags (Critical HTML Safety Rule)
 
-大模型系统提示常包含大量形如 `<thought>`、`<thoughts>`、`<think>`、`<action>`、`<execution-feedback>` 的 XML 占位符标签：
+LLM system prompts and reasoning traces frequently contain literal XML-like tags such as `<thought>`, `<thoughts>`, `<think>`, `<action>`, and `<execution-feedback>`:
 
-- **必须对进入 `<pre class="orig-pre">` 与 `<code>` 的一切原文调用 `html.escape(text)`**。
-- 在中文正文中提及标签名时也要显式写成 `&lt;thought&gt;`、`<action>` 等实体转义形式；完成生成后用 `audit_html.py` 验证 `STRAY_XML=[]`。
+- **Always escape all raw text entering `<pre class="orig-pre">` and `<code>` with `html.escape(text)`** (done automatically by `prompt_card_html`). Remember that HTML parsers still interpret unescaped tags inside `<pre>` and `<code>`, silently hiding them in browsers.
+- In translated prose, write tag names as escaped entities (`&lt;thought&gt;`, `&lt;action&gt;`).
+- Verify `STRAY_XML=[]` with `scripts/audit_html.py` (which inspects both opening and closing XML tags across the entire `<body>`, including `<pre>` and `<code>` blocks, while preserving verbatim template placeholders like `{{question}}` inside `<pre class="orig-pre">`).
 
-## 3. 参考文献抽取与可点击绑定
+## 3. Hanging-Indent Bibliography Extraction & URI Binding
 
-使用 `extract_tables_and_boxes.py refs` 按悬挂缩进阈值分组跨行参考文献条目：
+Run `extract_tables_and_boxes.py refs` to parse single-column or two-column reference sections using hanging-indent heuristics:
 
-- 自动剥离页眉页脚与页码行（如 `y < 48` 或 `y > page_h - 45`）；
-- 自动拼接行尾连字符断词（`-` 接续下一行时去除连字符并紧密拼接，常见于长 URL 换行，如 `https://.../claude-son\nnet-4-6`）；
-- 同步比对 PDF 页面 `page.get_links()` 超链接热区坐标，把真实完整的 DOI / arXiv / 官网 URI 绑定到每条文献末尾的 `[链接]` 按钮上。
+- Strips running headers and page-number footers (`y < 48` or `y > page_h - 45`).
+- Rejoins line-end hyphenated word/URL breaks cleanly (removing trailing `-` across wrapped lines such as `https://.../claude-son\nnet-4-6`).
+- Intersects each line bounding box with PDF link annotations (`page.get_links()`) to bind verified DOI, arXiv, and official project URLs onto each entry's localized link button (`[链接]` / `[Link]`), auto-detects `arXiv:YYYY.NNNNN` IDs, and assigns stable `#ref-N` anchors.
+- Filters rendered links in `build_references_html` to safe `http://`, `https://`, and `mailto:` schemes while stripping stray quotes, CJK/English trailing punctuation, and unmatched brackets from bare URLs (preserving IPv6 literals like `https://[::1]` and balanced parentheses). Keep raw unencoded URLs in `refs.json`.

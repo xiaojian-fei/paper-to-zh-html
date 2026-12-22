@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "paper-to-zh-html"
-version = "1.0.0"
-description = "Cross-harness Skill and MCP server to convert academic PDFs into offline Chinese HTML reading editions."
+version = "1.1.0"
+description = "Cross-harness Agent Skill and MCP server to convert academic PDFs into offline interactive HTML reading editions in Chinese (default) or any target language."
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
@@ -25,7 +25,8 @@ packages = ["paper_to_zh_html"]
 paper_to_zh_html = "scripts"
 
 [tool.setuptools.data-files]
-"share/paper-to-zh-html" = ["SKILL.md"]
+"share/paper-to-zh-html" = ["SKILL.md", "requirements.txt", "LICENSE"]
+"share/paper-to-zh-html/assets" = ["assets/example_build_skeleton.py"]
 "share/paper-to-zh-html/references" = [
     "references/layout-and-cropping.md",
     "references/build-spec.md",

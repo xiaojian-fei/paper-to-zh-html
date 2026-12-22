@@ -23,7 +23,7 @@ def anchor_id(value: str) -> str:
     return value
 
 
-def source_note(source: dict | None) -> str:
+def source_note(source: dict | None, *, original_caption_label: str = "Original caption") -> str:
     """Render a 1-based PDF page locator and optionally an original caption."""
     if not source:
         return ""
@@ -36,8 +36,11 @@ def source_note(source: dict | None) -> str:
         label += f" · {html.escape(str(version))}"
     locator = f"{label} · p. {page}"
     if url := source.get("pdf_url"):
-        parts = urlsplit(url)
-        if parts.scheme != "https" or not parts.hostname or parts.username is not None:
+        try:
+            parts = urlsplit(str(url).strip())
+        except ValueError as exc:
+            raise ValueError(f"Invalid source PDF URL: {url!r}") from exc
+        if parts.scheme != "https" or not parts.hostname or parts.username is not None or parts.password is not None:
             raise ValueError("Source PDF URL must be an HTTPS URL without credentials")
         url = urlunsplit(parts._replace(fragment=f"page={page}"))
         locator = (
@@ -46,7 +49,7 @@ def source_note(source: dict | None) -> str:
         )
     original = source.get("caption_original")
     details = (
-        f'<details class="source-original"><summary>Original caption</summary>'
+        f'<details class="source-original"><summary>{html.escape(original_caption_label)}</summary>'
         f'<p>{html.escape(original)}</p></details>'
         if original else ""
     )

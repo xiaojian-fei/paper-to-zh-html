@@ -1,31 +1,34 @@
-# 排版解析、高精度裁切与视觉校验指南 (Layout & Cropping)
+# Layout Parsing, Precision Cropping & Visual QA Guide
 
-## 1. 为什么不能只靠“找图对象 `get_images()`”直接提取？
+## 1. Why Not Extract Figures with `page.get_images()` Alone?
 
-论文里的图表经常由 **混合图层** 构成：
+Academic figures are frequently composed of **hybrid layers**:
 
-- 光栅位图（screenshots、实验照片）与矢量图形（坐标轴、箭头、图例框）混排；
-- `(a)`、`(b)` 独立子标题和散落坐标文字位于图像对象外部但仍属于同一张图。
+- Raster bitmaps (screenshots, experimental photos) mixed with vector drawings (axes, arrows, legend boxes);
+- Subfigure labels such as `(a)` and `(b)` or tick labels placed as PDF text objects outside any raster image stream.
 
-直接导出 `get_images()` 会丢失图注箭头和坐标轴；正确做法是用 `page.get_pixmap(clip=rect)` 在选定 PDF 矩形区域按目标 DPI 重采样渲染成 PNG，把矢量线条、字体和照片一次无损合并。
+Exporting raw streams via `get_images()` drops vector annotations, axes, and labels. Always render the target PDF bounding box with `page.get_pixmap(clip=rect, dpi=...)` so vector strokes, typography, and embedded bitmaps are composited losslessly into one crisp PNG.
 
-## 2. 多栏与单栏避坑经验
+## 2. Single-Column and Multi-Column Cropping Pitfalls
 
-- **上界检测（Ceiling detection）**：在双栏论文（ACL/NeurIPS/CVPR 等）中，左侧插图上方可能有正文或前一个图注。`crop_and_verify_assets.py auto` 只在同一栏水平覆盖范围内向上追溯最近一行正文或表/图标题作为 `ceiling_y`，避免右侧正文行把左侧大图误截断。
-- **Pre-clip 正文行串入**：部分 PDF 字体较小或图注紧贴正文末尾时，`body_min_pt` 需要按实际正文字号微调（常见正文字号 `9.5pt`–`10.9pt`，脚注与表格常为 `7.5pt`–`8.5pt`）。若接触印张 `_verify_sheet_*.png` 中图顶混入一行正文，直接调高 `crop_manifest.json` 对应框的 `y0`（下移 `2pt–6pt`）再用 `manifest` 模式精确重切。
-- **区分 Bitmap 原始像素宽高与 PDF 渲染矩形宽度**：筛选页面内的模块方图时，绝不要只看 `im["width"] > 200`（高分辨率小图标的 bitmap 像素可能也有 300px，但页面渲染宽度 `bbox[2]-bbox[0]` 只有 `3pt–16pt`）。应始终使用 `(im["bbox"][2] - im["bbox"][0]) > threshold_pt`。
+- **Column-aware ceiling detection & wide-figure fallback**: In two-column papers (ACL, NeurIPS, ICML, CVPR, IEEE), body prose or an earlier caption may sit above a left-column figure while unrelated text sits on the right. `crop_and_verify_assets.py auto` traces upward strictly within the figure's column coverage to find the nearest prose/caption line as `ceiling_y`, preventing opposite-column text from truncating single-column figures. If a full-width spanning figure sits above a short left/right-aligned caption (even when a small legend swatch lies inside the narrow column), the cropper automatically upgrades to `FULL` width without ever grabbing unrelated graphics from the opposite column. Text-only regions with zero graphics are skipped and written to `crop_report.json` under `skipped` / `needs_review` for manual verification.
+- **Caption punctuation & naming**: `inspect_pdf.py` recognizes case-insensitive English caption keywords with colon, period, or dash delimiters—including tight dotted forms (`Fig.1.`) and continuations (`Figure 1 (continued):`) (`Figure 1:`, `figure 2:`, `FIG. 4B:`, `Table XL:`, `Fig. 1(a):`, `Table 2.`)—as well as CJK captions (`图 1：`, `图三：`, `图1.示例`, `表 2.`). Ambiguous prose-like lines are flagged with `needs_review: true` (checking horizontal column proximity so opposite-column graphics do not silence review flags). When duplicate caption IDs appear, `crop_and_verify_assets.py auto` disambiguates filenames automatically with page suffixes; `manifest` mode validates unique names, integer page bounds, finite coordinates, and non-empty page intersections before writing any PNG.
+- **Leaked prose line above a figure**: When a PDF uses a smaller body font or tight spacing, tune `--body-min-pt` to match the paper's actual body font size (typically `9.5pt`–`10.9pt`; footnotes and tables are often `7.5pt`–`8.5pt`). If `_verify_sheet_*.png` shows a stray line of body text at the top edge, increase `y0` by `2pt`–`6pt` in `crop_manifest.json` and re-crop with `manifest` mode.
+- **Rendered width vs. bitmap pixel dimensions**: When filtering inline icons vs. large figure panels, never filter by raw image pixel width (`im["width"] > 200`): a high-DPI tiny icon can be 300px wide internally while rendering at only `3pt`–`16pt` on the page. Always filter by rendered PDF width `(im["bbox"][2] - im["bbox"][0]) > threshold_pt`.
 
-## 3. 文件体积与分辨率策略
+## 3. Resolution and File Size Strategy
 
-- 默认建议图表 `dpi=220`（或 `scale=2.4–2.8`），微缩图标（`<=20pt`）使用 `scale=3.5–4.5` 以保持抗锯齿锐度。
-- 若整篇超长附录含数十张密密麻麻文本截图导致单文件 HTML 超过 ~25MB，可将大图切换为无损 PNG（保留锐利小字）与照片类插图切换 JPEG（`quality=90`）混用；否则全部无损 PNG 可确保公式、代码轨迹零锯齿。
+- Default recommended resolution: `dpi=220` (~`3.06×` of 72 pt) for figures (or `scale=2.4–2.8` when targeting ~175–200 DPI); `scale=3.5–4.5` for micro-icons (`<=20pt`) to preserve sharp edges.
+- Pass `--optimize-images` (or `"optimize_images": true` in `edition.json`) to substitute pixel-identical lossless WebP only when smaller than PNG and free of color-profile metadata.
+- For massive appendices with dozens of dense screenshots where a single-file HTML would exceed ~25 MB, keep crisp lossless PNG/WebP for charts, equations, and text traces while optionally saving photographic figures as JPEG (`quality=90`); `load_b64_dir` automatically embeds `.png`, `.jpg`, `.jpeg`, and `.webp` files with their matching MIME types and raises an explicit error if two files share the same stem across different extensions (e.g., `figure_1.png` and `figure_1.webp`).
 
-## 4. 抽取论文微观表格装饰符号
+## 4. Recovering Micro-Level Table Visual Cues
 
-使用 `extract_tables_and_boxes.py tables` 从 PDF 底层提取：
+Run `extract_tables_and_boxes.py tables` to recover PDF vector styling lost by plain text extraction:
 
-- `U`：位于单元格数字下方的极细水平规则（如最高分/显著优胜指标下划线）；
-- `HL(rgb)`：浅黄/浅蓝背景填充矩形高亮单元格；
-- `~`：低饱和浅灰色 `0.0` 占位数字；
-- `▲` / `▼`：紧跟数值右侧的矢量三角形多边形（按顶点 `y` 分布自动识别朝向与红/绿 RGB）；
-- `✓` / `✗` / `⏱`：单元格内的矢量绿勾/红叉/橙色闹钟图标。
+- `B`: Bold font spans (top-1 scores, group headers);
+- `U`: Thin horizontal vector rules directly beneath numbers (e.g., second-best or statistically significant underlines);
+- `HL(r,g,b)`: Pastel yellow/blue/tinted highlight fill rectangles behind cells;
+- `~`: Muted low-contrast grey placeholder values (e.g., `0.0`);
+- `▲` / `▼`: Vector delta triangles beside numbers (orientation inferred from vertex `y` coordinates);
+- `✓` / `✗` / `⏱`: Small vector status badges inside table cells.
