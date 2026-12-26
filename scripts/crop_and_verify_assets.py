@@ -65,8 +65,8 @@ _CJK_ID = r"(?:[0-9一二三四五六七八九十百零〇]+(?:\.[0-9]+)*|[A-Za-
 _CJK_CONT = r"(?:\s*[（(](?:续|續|cont\.?|continued)[）)])?"
 
 CAPTION_LINE_RE = re.compile(
-    rf"^(?:(?:(?i:Fig\.)\s*|(?i:Figure|Fig|Table|Algorithm|Box|Listing)\s+){_EN_ID}{_EN_CONT}\s*(?:[:：]|\.(?:\s|$)|\s+[—–-]\s+)"
-    rf"|(?:图|圖|表|算法|框)\s*{_CJK_ID}{_CJK_CONT}\s*(?:[:：]|\.(?:\s|$|(?=[\u4e00-\u9fff]))|\s+[—–-]\s+))"
+    rf"^(?:(?:(?i:Fig\.)\s*|(?i:Figure|Fig|Table|Algorithm|Box|Listing)\s+){_EN_ID}{_EN_CONT}\s*(?:[:：|｜]|\.(?:\s|$)|\s+[—–-]\s+)"
+    rf"|(?:图|圖|表|算法|框)\s*{_CJK_ID}{_CJK_CONT}\s*(?:[:：|｜]|\.(?:\s|$|(?=[\u4e00-\u9fff]))|\s+[—–-]\s+))"
 )
 
 _SAFE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")

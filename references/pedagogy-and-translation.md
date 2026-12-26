@@ -8,6 +8,8 @@
 - **Preserve source terminology on first mention**: When translating across languages (e.g., `en -> zh-CN`, `ja`, `ko`, `fr`), introduce key concepts as `Target Term (Original Source Term, Abbr.)` on first appearance—for example, `自我反思（Reflexion）`—and keep stable abbreviations afterward. Use bilingual table headers or `title` tooltips with original column labels so readers can cross-reference the original paper and codebase.
 - **Do not silently "fix" source discrepancies**: If a percentage quoted in the paper's prose differs slightly from an appendix table, reproduce **both** original numbers faithfully and document the discrepancy objectively inside an independent editorial `.note` box.
 
+Write idiomatic sentences in the target language. Recover the subject across PDF line breaks and split long sentences at logical boundaries. Preserve the paper's comparison group, constraints, uncertainty, attribution and exceptions. For example, translate “may reduce cost under a fixed budget” as “在预算固定时，可能降低成本”. Keep “did not significantly improve” distinct from “significantly worsened”. Resolve pronouns across sections before polishing. When the source reports 2.98 percentage points but rounded table entries yield 2.97, keep 2.98 in the translation and explain the rounding difference separately. Check the opening and closing paragraphs of adjacent sections for duplication or lost qualifiers.
+
 ## 2. Learner-Friendly Pedagogical Notes (`.note` / `.fig-glossary`)
 
 - Write for senior undergraduates and new researchers: explain the intuition and concrete input/output flow before unpacking formal notation or equations.

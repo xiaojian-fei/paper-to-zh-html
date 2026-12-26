@@ -23,7 +23,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SKILL_NAME = "paper-to-zh-html"
-SKILL_VERSION = "1.1.0"
+SKILL_VERSION = "1.2.0"
 SKILL_AUTHOR = "xiaojian-fei"
 
 STANDALONE_SCRIPTS = (
@@ -149,9 +149,15 @@ def build_standalone_build_html() -> str:
     return bundle
 
 
+def _market_skill_md() -> str:
+    """Keep Codex-compatible metadata locally and expose compatibility to marketplace loaders."""
+    src = (REPO_ROOT / "SKILL.md").read_text(encoding="utf-8")
+    return re.sub(r"(?m)^metadata:\n  compatibility: (.+)$", r"compatibility: \1\nmetadata:", src, count=1)
+
+
 def build_agensi_skill_md() -> str:
     """Produce Agensi-specific SKILL.md matching the 12-file standalone package with shell-safe commands."""
-    src = (REPO_ROOT / "SKILL.md").read_text(encoding="utf-8")
+    src = _market_skill_md()
     src = re.sub(
         r"## Dual Execution Modes.*?## Five-Step Workflow",
         (
@@ -210,14 +216,14 @@ def build_workbuddy_skill_md() -> str:
     desc_en = (
         "Convert academic PDFs into self-contained, offline interactive HTML reading editions in "
         "Simplified Chinese (default) or any requested target language (en, ja, ko, fr, de, es, pt, ru, ar, etc.), "
-        "featuring visually audited embedded figures, vector-styled tables, collapsible appendix prompt cards, "
+        "featuring resumable translations, bilingual paragraphs, visually audited embedded figures, vector-styled tables, collapsible appendix prompt cards, "
         "hyperlinked references, PDF page locators, and clearly separated learner notes. Use when translating, "
         "restructuring, or creating a study edition from a selectable-text academic paper PDF. Do not use for "
         "image-only scanned PDFs requiring OCR, web pages, or plain text summaries."
     )
     desc_zh = (
         "将可选中文本的学术论文 PDF 拆解并转换为自包含、完全离线的交互式精读 HTML"
-        "（默认简体中文，也支持英/日/韩/法/德/西/阿等任意目标语言），保留矢量样式表格、"
+        "（默认简体中文，支持多语言、分章续译和逐段双语对照），保留矢量样式表格、"
         "视觉质检裁图、可折叠附录系统提示词卡片、可点击参考文献、原文页码定位与通俗教学注解。"
         "适用于论文精译与交互精读版制作，不适用于纯扫描无文本层 PDF 或普通网页摘要。"
     )
@@ -416,7 +422,7 @@ def stage_target(target: str, stage_dir: Path) -> Path:
                 json.dumps(build_workbuddy_manifest(), ensure_ascii=False, indent=2) + "\n",
             )
         elif target == "skillexchange":
-            _copy_text(REPO_ROOT / "SKILL.md", tmp_root / "SKILL.md")
+            _write_text(tmp_root / "SKILL.md", _market_skill_md())
             _copy_text(REPO_ROOT / "LICENSE", tmp_root / "LICENSE")
             _copy_text(REPO_ROOT / "requirements.txt", tmp_root / "requirements.txt")
             for rel in REFERENCES:

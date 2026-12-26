@@ -257,6 +257,34 @@ pre.orig-pre {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12.3px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; overflow-x: auto;
 }
+.parallel { position: relative; margin-block: 1.1em; overflow-wrap: anywhere; }
+.parallel p { margin: 0; white-space: pre-line; }
+.parallel .source-note { margin: 4px 0 0; font-size: 12px; }
+.parallel-source { margin-top: 4px; font-size: 12px; }
+.parallel:has(.parallel-source:not([open])) { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+.parallel:has(.parallel-source:not([open])) .translated { display: contents; }
+.parallel .translated p { grid-column: 1 / -1; }
+.parallel-source:not([open]) { grid-column: 2; grid-row: 2; }
+.parallel-source summary { color: var(--accent); cursor: pointer; width: fit-content; }
+.parallel-source pre.orig-pre {
+  font: 15px/1.65 system-ui, sans-serif; background: var(--surface-2); border: 0;
+  white-space: pre-line; overflow-wrap: anywhere; color: var(--text); margin-top: 4px;
+}
+.parallel .note { grid-column: 1 / -1; }
+@media (min-width: 1100px) {
+  .parallel:has(.parallel-source[open]) {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px;
+  }
+  .parallel-source[open] { margin-top: 0; }
+}
+@media (max-width: 700px) {
+  .topbar:has(#toggle-parallel) { padding: 8px; }
+  .topbar:has(#toggle-parallel) .brand { display: none; }
+  .topbar:has(#toggle-parallel) .top-actions { gap: 5px; }
+  .topbar:has(#toggle-parallel) button { padding: 5px 7px; }
+  .layout:has(.parallel) { padding-inline: 10px; }
+  section.sec:has(.parallel) { padding: 16px; }
+}
 ol.ref-list { padding-left: 24px; font-size: 13.6px; line-height: 1.6; }
 ol.ref-list li { margin: 6px 0; }
 ol.ref-list a { color: var(--accent); word-break: break-all; }
@@ -708,6 +736,44 @@ _FRIENDLY_LANG_ALIASES: dict[str, str] = {
 }
 
 
+# labels for the comparison view, editor notes and incomplete editions
+_READING_LABELS = {
+    "zh-CN": ("原文", "双语对照", "只看译文", "编者注", "翻译预览 · 尚未定稿", "速读节选"),
+    "zh-TW": ("原文", "雙語對照", "只看譯文", "編者註", "翻譯預覽 · 尚未定稿", "速讀節選"),
+    "en": ("Original", "Compare", "Translation only", "Editor's note", "Draft preview", "Selected excerpts"),
+    "ja": ("原文", "対訳", "訳文のみ", "編者注", "翻訳プレビュー", "抜粋"),
+    "ko": ("원문", "대조 보기", "번역만", "편집자 주", "번역 초안", "발췌"),
+    "fr": ("Original", "Comparer", "Traduction seule", "Note de rédaction", "Brouillon", "Extraits"),
+    "de": ("Original", "Vergleichen", "Nur Übersetzung", "Anmerkung", "Entwurf", "Auszüge"),
+    "es": ("Original", "Comparar", "Solo traducción", "Nota editorial", "Borrador", "Extractos"),
+    "pt": ("Original", "Comparar", "Só tradução", "Nota editorial", "Rascunho", "Trechos"),
+    "ru": ("Оригинал", "Сравнить", "Только перевод", "Примечание", "Черновик", "Отрывки"),
+    "ar": ("الأصل", "مقارنة", "الترجمة فقط", "ملاحظة المحرر", "مسودة الترجمة", "مقتطفات"),
+}
+
+
+def paragraph_html(block: dict, source: dict | None, ui: dict, ref_count: int = 0) -> str:
+    """Plain text on both sides. Keep the source disclosure independent of prompt cards."""
+    text = html.escape(block["translation"])
+    if ref_count:
+        def cite(match: re.Match) -> str:
+            def link(number: re.Match) -> str:
+                n = number[0]
+                return f'<a href="#ref-{n}">{n}</a>' if len(n) <= 6 and 0 < int(n) <= ref_count else n
+            return re.sub(r"[1-9][0-9]*", link, match[0])
+        text = re.sub(r"\[[1-9][0-9]*(?:\s*[,–-]\s*[1-9][0-9]*)*\]", cite, text)
+    note = ""
+    if block.get("note"):
+        note = f'<aside class="note"><strong>{html.escape(ui["editor_note"])}</strong>　{html.escape(block["note"])}</aside>'
+    return (
+        f'<div class="parallel" id="{html.escape(block["id"], quote=True)}">'
+        f'<div class="translated"><p>{text}</p>{source_note(source)}</div>'
+        f'<details class="parallel-source"><summary>{html.escape(ui["original"])}</summary>'
+        f'<pre dir="auto" class="orig-pre">{html.escape(block["original"])}</pre></details>'
+        f'{note}</div>'
+    )
+
+
 def resolve_ui_strings(target_lang: str = "zh-CN", ui_labels: dict[str, str] | None = None) -> dict[str, str]:
     """Return localized UI chrome labels for target_lang while preserving valid BCP-47 html_lang tags."""
     raw = (target_lang or "zh-CN").strip()
@@ -734,6 +800,8 @@ def resolve_ui_strings(target_lang: str = "zh-CN", ui_labels: dict[str, str] | N
             canonical = _LANG_ALIASES.get(primary) or (primary if primary in UI_LOCALES else "")
 
     base = dict(UI_LOCALES[canonical]) if canonical else dict(UI_LOCALES["en"])
+    labels = _READING_LABELS.get(canonical, _READING_LABELS["en"])
+    base.update(zip(("original", "compare", "translation_only", "editor_note", "draft_preview", "quick"), labels))
     if norm in _FRIENDLY_LANG_ALIASES:
         base["html_lang"] = _FRIENDLY_LANG_ALIASES[norm]
     elif raw and _BCP47_TAG_RE.fullmatch(raw.replace("_", "-")):
@@ -931,6 +999,23 @@ def build_topbar_js(
       origBtn.textContent = (allOrigOpen ? COLLAPSE_LBL : EXPAND_LBL) + __CNT_SFX__;
     });
   }
+  var compare = document.getElementById('toggle-parallel');
+  if (compare) {
+    var sources = document.querySelectorAll('details.parallel-source');
+    function updateCompare() {
+      var all = !document.querySelector('details.parallel-source:not([open])');
+      compare.textContent = all ? compare.dataset.hide : compare.dataset.show;
+      compare.setAttribute('aria-pressed', String(all));
+    }
+    compare.addEventListener('click', function() {
+      var open = !!document.querySelector('details.parallel-source:not([open])');
+      for (var i = 0; i < sources.length; i++) sources[i].open = open;
+      updateCompare();
+    });
+    document.addEventListener('toggle', function(e) {
+      if (e.target.matches('details.parallel-source')) updateCompare();
+    }, true);
+  }
   var tocLinks = Array.prototype.slice.call(document.querySelectorAll('.toc-list a'));
   var targets = tocLinks.map(function(a) {
     var href = a.getAttribute('href') || '';
@@ -980,6 +1065,11 @@ def render_document(
         if orig_count > 0
         else ""
     )
+    if 'class="parallel-source"' in sections_html:
+        show = html.escape(ui["compare"], quote=True)
+        hide = html.escape(ui["translation_only"], quote=True)
+        orig_btn_html = (f'<button type="button" class="btn" id="toggle-parallel" aria-pressed="false" '
+                         f'data-show="{show}" data-hide="{hide}">{show}</button>' + orig_btn_html)
     dir_attr = f' dir="{html.escape(ui["dir"], quote=True)}"' if ui.get("dir") == "rtl" else ""
     tpl = """<!DOCTYPE html>
 <html lang="__LANG__"__DIR_ATTR__>
@@ -1018,19 +1108,21 @@ __JS__
 </script>
 </body>
 </html>"""
-    return (
-        tpl.replace("__LANG__", html.escape(ui["html_lang"], quote=True))
-        .replace("__DIR_ATTR__", dir_attr)
-        .replace("__CSP__", CSP_POLICY)
-        .replace("__TITLE__", html.escape(title))
-        .replace("__BRAND__", html.escape(brand))
-        .replace("__SUB__", html.escape(subtitle))
-        .replace("__TOC_TOGGLE__", html.escape(ui["toc_toggle"]))
-        .replace("__ORIG_BTN__", orig_btn_html)
-        .replace("__THEME_TOGGLE__", html.escape(ui["theme_toggle"]))
-        .replace("__TOC_TITLE__", html.escape(ui["toc_title"]))
-        .replace("__CSS__", CSS + ("\n" + extra_css if extra_css else ""))
-        .replace("__TOC__", toc_html)
-        .replace("__MAIN__", sections_html)
-        .replace("__JS__", build_topbar_js(storage_prefix, orig_count, target_lang=target_lang, ui_labels=ui_labels))
-    )
+    # Only replace placeholders in the template, never in the paper or its original text.
+    fields = {
+        "LANG": html.escape(ui["html_lang"], quote=True),
+        "DIR_ATTR": dir_attr,
+        "CSP": CSP_POLICY,
+        "TITLE": html.escape(title),
+        "BRAND": html.escape(brand),
+        "SUB": html.escape(subtitle),
+        "TOC_TOGGLE": html.escape(ui["toc_toggle"]),
+        "ORIG_BTN": orig_btn_html,
+        "THEME_TOGGLE": html.escape(ui["theme_toggle"]),
+        "TOC_TITLE": html.escape(ui["toc_title"]),
+        "CSS": CSS + ("\n" + extra_css if extra_css else ""),
+        "TOC": toc_html,
+        "JS": build_topbar_js(storage_prefix, orig_count, target_lang=target_lang, ui_labels=ui_labels),
+        "MAIN": sections_html,
+    }
+    return re.sub(r"__([A-Z_]+?)__", lambda match: fields[match[1]], tpl)

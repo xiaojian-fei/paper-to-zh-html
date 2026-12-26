@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import html
 import json
 import os
 import re
@@ -21,11 +22,12 @@ if __package__:
         fig_html,
         load_b64_dir_with_paths,
         prompt_card_html,
+        paragraph_html,
         render_document,
         resolve_ui_strings,
         wrap_tbl,
     )
-    from .source_notes import anchor_id, review_item, source_note
+    from .source_notes import anchor_id, review_item, source_note, translation_flags
 else:
     _SCRIPT_DIR = Path(__file__).resolve().parent
     if str(_SCRIPT_DIR) not in sys.path:
@@ -37,11 +39,12 @@ else:
         fig_html,
         load_b64_dir_with_paths,
         prompt_card_html,
+        paragraph_html,
         render_document,
         resolve_ui_strings,
         wrap_tbl,
     )
-    from source_notes import anchor_id, review_item, source_note  # type: ignore
+    from source_notes import anchor_id, review_item, source_note, translation_flags  # type: ignore
 
 
 def _load_json_or_die(path: Path) -> Any:
@@ -72,6 +75,102 @@ def _assert_no_output_collision(out_html: Path, review_path: Path | None, input_
         for inp in input_paths:
             if _paths_collide(review_path, inp):
                 raise ValueError(f"Review output path collides with an input file: {review_path} == {inp}")
+
+
+def _prepare_draft(spec: dict, root: Path, inputs: set[Path], lang: str, preview: bool) -> tuple[list, dict, dict]:
+    """Join editable translations to the frozen PDF inventory by ID, in source order."""
+    meta = spec["draft"]
+    mode = meta["mode"]
+    if mode not in ("quick", "full", "deep") or lang != meta["target_lang"]:
+        raise ValueError("Bad draft mode or target language mismatch")
+    manifest = meta["sources"]
+    if not manifest or list(manifest) != [entry["id"] for entry in spec["sections"]]:
+        raise ValueError("Section inventory changed. Restore the original section list and order.")
+    glossary = root / "glossary.json"
+    inputs.add(glossary)
+    terms = _load_json_or_die(glossary)["terms"]
+    if not isinstance(terms, dict) or any(not k.strip() or not isinstance(v, str) or not v.strip()
+                                          for k, v in terms.items()):
+        raise ValueError("glossary.json terms must map nonempty strings to preferred translations")
+    report = {"mode": mode, "preview": preview, "total": 0, "pending": 0, "sections": [],
+              "artifacts": {}, "covered_by": {}, "structured": 0, "translated": 0}
+    sections = []
+    source_rows = {}
+    paragraphs = {}
+    for entry in spec["sections"]:
+        sid = anchor_id(entry["id"])
+        source_file = root / "original" / f"{sid}.json"
+        inputs.add(source_file)
+        data = source_file.read_bytes()
+        if hashlib.sha256(data).hexdigest() != manifest[sid]:
+            raise ValueError(f"Original changed: {source_file}. Restore the original before resuming.")
+        rows = json.loads(data)["rows"]
+        fragment = _load_json_or_die((root / Path(entry["file"]).expanduser()).resolve())
+        values = fragment["translations"]
+        if fragment.get("id") != sid or set(values) != {row["id"] for row in rows}:
+            raise ValueError(f"{sid}: translation IDs do not match source. Leave unfinished values empty.")
+        title = fragment.get("title") or entry.get("heading") or f"PDF · p. {rows[0]['page']}"
+        blocks = []
+        pending = []
+        for row in rows:
+            pid = anchor_id(row["id"])
+            if pid in source_rows:
+                raise ValueError(f"Duplicate original: {pid}")
+            source_rows[pid] = row
+            val = values[pid]
+            if isinstance(val, str):
+                val = {"text": val}
+            if not isinstance(val, dict) or len(val.keys() & {"text", "artifact", "covered_by", "blocks"}) != 1:
+                raise ValueError(f"{pid}: use a translation, artifact, covered_by or blocks")
+            if "artifact" in val:
+                if val["artifact"] not in ("page_number", "running_header", "running_footer"):
+                    raise ValueError(f"{pid}: invalid layout artifact")
+                report["artifacts"][pid] = val["artifact"]
+            elif "covered_by" in val:
+                report["covered_by"][pid] = anchor_id(val["covered_by"])
+            elif "blocks" in val:
+                if not isinstance(val["blocks"], list) or not val["blocks"]:
+                    raise ValueError(f"{pid}: expected non-empty replacement blocks")
+                for obj in val["blocks"]:
+                    if obj.get("type") not in ("figure", "table", "eq", "html"):
+                        raise ValueError(f"{pid}: invalid replacement block")
+                    if obj["type"] == "html" and not obj["content"].strip():
+                        raise ValueError(f"{pid}: empty replacement")
+                    blocks.append({"source": {"page": row["page"]}, **obj})
+                report["structured"] += 1
+            elif not val["text"].strip():
+                pending.append(pid)
+            else:
+                report["translated"] += 1
+                if row["kind"] == "heading":
+                    title = val["text"]
+                else:
+                    paragraphs[pid] = {
+                        "type": "paragraph", "id": pid, "source": {"page": row["page"]},
+                        "original": row["text"], "translation": val["text"], "note": val.get("note", ""),
+                    }
+                    blocks.append(paragraphs[pid])
+        report["total"] += len(rows)
+        report["pending"] += len(pending)
+        report["sections"].append({"id": sid, "total": len(rows), "pending": pending})
+        if blocks:
+            sections.append({"id": sid, "title": html.escape(title), "blocks": blocks})
+    # A continuation after a page break may be separated by figure labels or footnotes.
+    # Keep both original pieces together for comparison, revision tracking and numeric checks.
+    for pid, target in report["covered_by"].items():
+        if target in paragraphs:
+            if int(pid[1:]) <= int(target[1:]):
+                raise ValueError(f"{pid}: a continuation must point to an earlier paragraph")
+            block = paragraphs[target]
+            row = source_rows[pid]
+            block["original"] += "\n" + row["text"]
+            if row["page"] != block["source"]["page"]:
+                block["source"]["end_page"] = row["page"]
+    if not preview and report["pending"] and mode != "quick":
+        first = next(s for s in report["sections"] if s["pending"])
+        raise ValueError(f"{report['pending']} untranslated units, starting at {first['id']}/{first['pending'][0]}. "
+                         "Fill the missing translations or use --preview for a partial build.")
+    return sections, report, terms
 
 
 def build_html_from_json(args: dict[str, Any]) -> dict[str, Any]:
@@ -105,6 +204,16 @@ def build_html_from_json(args: dict[str, Any]) -> dict[str, Any]:
             if sec_path is not None:
                 input_paths.add(sec_path)
 
+    target_lang = str(args.get("target_lang") or spec.get("target_lang") or "zh-CN")
+    sections = spec.get("sections", [])
+    preview = bool(args.get("preview"))
+    progress = None
+    terms = {}
+    hints = {}
+    if "draft" in spec:
+        sections, progress, terms = _prepare_draft(spec, spec_path.parent, input_paths, target_lang, preview)
+    elif preview:
+        raise ValueError("--preview requires an edition initialized with inspect_pdf --draft")
     _assert_no_output_collision(out_html, review_path, input_paths)
 
     review_rows: list[dict] = []
@@ -161,7 +270,6 @@ def build_html_from_json(args: dict[str, Any]) -> dict[str, Any]:
             raise ValueError(f"Section file does not match {section['id']}: {path}")
         return {**fragment, **section}
 
-    target_lang = str(args.get("target_lang") or spec.get("target_lang") or "zh-CN")
     raw_labels = dict(spec.get("ui_labels") or {})
     if isinstance(args.get("ui_labels"), dict):
         raw_labels.update(args["ui_labels"])
@@ -189,6 +297,12 @@ def build_html_from_json(args: dict[str, Any]) -> dict[str, Any]:
     toc_items: list[str] = ['<ul class="toc-list">']
     section_blocks: list[str] = []
 
+    refs_list = _load_json_or_die(refs_json) if refs_json else []
+    if progress and (preview or progress["mode"] == "quick"):
+        label = ui["draft_preview"] if preview else ui["quick"]
+        accounted = progress["total"] - progress["pending"]
+        section_blocks.append(f'<aside class="note">{html.escape(label)} · {accounted} / {progress["total"]}</aside>')
+
     hero = spec.get("hero", {})
     if hero:
         define_id("top")
@@ -204,8 +318,11 @@ def build_html_from_json(args: dict[str, Any]) -> dict[str, Any]:
             f'</header>'
         )
 
-    for entry in spec.get("sections", []):
+    paragraph_count = 0
+    for entry in sections:
         sec = section_content(entry)
+        if "translations" in sec:
+            raise ValueError("Translation fragments require a draft manifest")
         sid = define_id(anchor_id(sec["id"]))
         stitle = sec["title"]
         subs = sec.get("toc_subs", [])
@@ -232,6 +349,22 @@ def build_html_from_json(args: dict[str, Any]) -> dict[str, Any]:
             btype = blk.get("type")
             if btype == "html":
                 body_parts.append(blk["content"])
+            elif btype == "paragraph":
+                if not paragraph_count:
+                    define_id("toggle-parallel")
+                paragraph_count += 1
+                pid = define_id(anchor_id(blk["id"]))
+                original, target = blk["original"], blk["translation"]
+                if not original.strip() or not target.strip():
+                    raise ValueError(f"{pid}: expected both original and translation")
+                flags = translation_flags(original, target, terms, target_lang)
+                if flags:
+                    hints[pid] = flags
+                ctx = json.dumps([original, blk.get("note", ""), target_lang, terms], ensure_ascii=False, sort_keys=True)
+                source = locate(blk, pid, html.escape(target), ctx)
+                if source:
+                    review_rows[-1].update(original=original, translation=target, flags=flags)
+                body_parts.append(paragraph_html(blk, source, ui, len(refs_list)))
             elif btype == "figure":
                 key = blk["key"]
                 if key not in b64:
@@ -295,7 +428,6 @@ def build_html_from_json(args: dict[str, Any]) -> dict[str, Any]:
 
     refs_count = 0
     if refs_json:
-        refs_list = _load_json_or_die(refs_json)
         refs_count = len(refs_list)
         define_id("sec-refs")
         for idx in range(1, refs_count + 1):
@@ -359,6 +491,17 @@ def build_html_from_json(args: dict[str, Any]) -> dict[str, Any]:
                 f'<section class="sec" id="sec-prompts"><h2 class="sec-h">{prompts_sec}</h2>{"".join(cards)}</section>'
             )
 
+    extra = {}
+    if progress:
+        allowed = review_ids | ({"sec-refs"} if refs_count else set()) | ({"sec-prompts"} if prompt_count else set())
+        dangling = set(progress["covered_by"].values()) - allowed
+        if dangling:
+            raise ValueError(f"Missing target for covered_by: {sorted(dangling)}")
+        if not preview and not (paragraph_count or progress["structured"] or refs_count or prompt_count):
+            raise ValueError("Draft contains no translated content")
+        extra["translation"] = progress
+    if paragraph_count or progress:
+        extra["translation_flags"] = hints
     toc_items.append("</ul>")
     final_html = render_document(
         title=spec.get("title", ui["default_title"]),
@@ -380,10 +523,11 @@ def build_html_from_json(args: dict[str, Any]) -> dict[str, Any]:
     if review_path is not None:
         review_path.parent.mkdir(parents=True, exist_ok=True)
         review_path.write_text(
-            json.dumps({"items": review_rows}, ensure_ascii=False, indent=2) + "\n",
+            json.dumps({"items": review_rows, **extra}, ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
         )
     return {
+        **extra,
         "out_html": str(out_html),
         "bytes": out_html.stat().st_size,
         "refs_count": refs_count,
@@ -412,6 +556,7 @@ def main() -> None:
     parser.add_argument("--out", required=True, dest="out_html")
     parser.add_argument("--target-lang", help="Target BCP-47 language tag (e.g. zh-CN, en, ja, ko)")
     parser.add_argument("--review-out", help="Save a separate translation review checklist as JSON")
+    parser.add_argument("--preview", action="store_true", help="Show translated portions and report pending IDs")
     parser.add_argument("--optimize-images", action="store_true", default=None)
     args = parser.parse_args()
     try:

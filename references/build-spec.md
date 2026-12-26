@@ -2,6 +2,32 @@
 
 Keep the build spec, section fragments, reviewed figure crops and source notes together. Keep the exported HTML next to the working folder or at the user’s requested destination. Relative resource paths are resolved from the main spec, regardless of the shell’s working directory.
 
+## Generated translation draft
+
+`inspect_pdf.py --draft full --skip-render` creates a ready-to-fill `edition.json`, `glossary.json`, immutable `original/sNNN.json` source files and editable `sections/sNNN.json` translations. Use `--draft quick` only for explicitly partial requests. Use `--draft deep` for a full teaching edition. Omitting `--draft` retains the original extraction-only behavior. The draft records the input PDF fingerprint, target language, section order and source checksums. Reuse the original directory for the same inputs. Keep these files private with the source paper.
+
+1. Review `edition.json` section headings and page ranges. Extraction uses PDF text blocks in document order, matching top-level bookmarks and grouping short runs such as plot labels. Boundaries are tentative. Verify multi-column ordering and continuations. Never drop a mixed group merely because it is marked `short`.
+2. Fill `glossary.json` once, e.g. `{"context":"同等成本下比较团队与独立运行。","terms":{"collective intelligence":"集体智能"}}`. Give each worker this context and any relevant adjacent paragraphs. Record preferred forms that apply throughout the paper. Handle abbreviations and exceptions in context.
+3. Match each source row's `id`, `page`, `kind` and `text` to its empty slot in the paired section. Keep the IDs and edit the values only. Use a string for plain translated prose, an object with `text` and optional separate `note` for guided reading, and a string for a `heading` row (becomes the section title). Set a fragment's optional `title` for a section without a heading. Example fragment following translation:
+
+```json
+{
+  "id": "s002",
+  "translations": {
+    "p0004": "摘要",
+    "p0005": {"text": "同等成本下，团队得分提高了 2.98 个百分点 [1]。", "note": "此处比较的是绝对差值。"}
+  }
+}
+```
+
+4. For a figure, table, equation or custom layout, replace the corresponding value with `{"blocks":[...]}` using the structured blocks below. Place it once, ideally at the caption, and point other rows already represented by the same object to e.g. `{"covered_by":"fig-2"}`. If prose crosses a page or column, translate the joined sentence in the first row. Set the continuation to `{"covered_by":"p0005"}` using the actual earlier paragraph ID. The reader and the checks receive both source pieces. Use `sec-refs` or `sec-prompts` only after attaching those files and verifying completeness. Reserve `{"artifact":"page_number"}`, `running_header` and `running_footer` for confirmed page furniture. Review these decisions against the PDF. Check that split sentences, notes and caption text are preserved. Set top-level `title`, `hero`, `source`, `figs_dir`, `refs_json` and `prompts_json` as appropriate. Keep the original section list and source hashes.
+5. `build_html.py --preview` shows completed paragraphs with a visible draft label. The progress count covers accounted extraction units, including artifacts. Use a separate output filename. On resume, read pending IDs by section from the build JSON. A final `full` or `deep` build rejects blank slots. A `quick` build permits blank slots and labels the selection. A title alone is insufficient for a final edition. Compare the extraction inventory with the paper for material absent from the text layer.
+6. The result JSON and `--review-out` include `translation_flags` keyed by paragraph ID. Inspect differences in numbers, units, variable symbols, bracketed citations, figure/table references, glossary usage, unchanged text, and possible lost negation or qualification in Chinese. These are heuristic prompts for review. For example, spelling out a number may trigger a flag. An empty list cannot establish accuracy. Editorial notes do not count as translated claims.
+
+Plain paragraphs in hand-written specs work too. Use e.g. `{"type":"paragraph","id":"p01","original":"Results [1].","translation":"结果 [1]。","source":{"page":2}}`. Both sides and the optional `note` are escaped automatically. The paragraph original opens independently of prompt cards. The toolbar can reveal all originals together. Numeric citations link to the corresponding entries when `refs_json` is present. Use only a verified public PDF URL for page links.
+
+## Hand-written specs and structured blocks
+
 ```text
 work/
   edition.json

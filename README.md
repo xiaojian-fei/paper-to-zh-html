@@ -10,11 +10,31 @@
 [![MCP JSON-RPC 2.0](https://img.shields.io/badge/MCP-stdio%20JSON--RPC%202.0-4f46e5?style=flat-square)](#mcp-server-setup)
 [![License: MIT](https://img.shields.io/badge/License-MIT-475569?style=flat-square)](LICENSE)
 
-[Visual Demo](#visual-demo) · [Feature Highlights](#feature-highlights) · [Why It Matters](#why-paper-to-zh-html) · [Pipeline](#5-stage-pipeline) · [Install](#skill-installation) · [MCP Setup](#mcp-server-setup) · [CLI](#cli-usage)
+[快速上手](#start-with-a-pdf) · [Visual Demo](#visual-demo) · [Feature Highlights](#feature-highlights) · [Pipeline](#5-stage-pipeline) · [Install](#skill-installation) · [MCP Setup](#mcp-server-setup) · [CLI](#cli-usage)
 
 </div>
 
 ---
+
+## Start with a PDF
+
+在已加载这个 Skill 的对话中，上传一篇能选中文字的 PDF，或给出本地文件路径。默认翻译全文，输出简体中文离线 HTML。直接复制下面任意一句即可，无需手动编辑 JSON。
+
+| 需求 | 可以直接这样说 |
+| --- | --- |
+| 全文翻译 `full` | 用 paper-to-zh-html 全文翻译这篇论文，保留图表、公式、参考文献和附录。 |
+| 先看摘要，再读全文 | 用 paper-to-zh-html 先给我摘要和主要结果的预览，再继续翻译全文，不用等我确认。 |
+| 速读节选 `quick` | 用 paper-to-zh-html 只翻译摘要、实验结果和局限性，标明节选范围。 |
+| 精读 `deep` | 用 paper-to-zh-html 全文精读，给关键公式配直观解释，说明实验在比较什么，把编者注和原文分开。 |
+| 断点续译 | 用 paper-to-zh-html 从上次的工作目录继续，沿用术语表，只补未完成的段落，最后核对全文。 |
+
+**阅读时**，用浏览器打开 HTML。点击段落下的「原文」查看对应段落，点击顶部「双语对照」展开全部原文，再点「只看译文」收起。页码对应 PDF 文件中的实际页序。
+
+**准备续译时**，请保留整个工作目录和同一版 PDF。跨会话时把工作目录路径发给助手。仅保留导出的 HTML 可以继续阅读，但无法恢复分章进度。换了论文版本、语言或模式，请另用新目录。
+
+**核对译文时**，可以说「对照 PDF 复核标出的数字、单位、引用和语气差异，告诉我还有哪些地方不确定」。预览中的计数包含已处理的图表和页眉页脚。HTML 检查通过不代表译文已逐段校对。纯扫描件需要先做 OCR。
+
+For a full edition, attach the PDF and ask “Translate this paper with paper-to-zh-html. Show me the abstract first, then finish the full bilingual edition.” The host agent translates and manages the [draft files](references/build-spec.md). Local scripts handle extraction, assembly and checks without a separate translation API. The final HTML works offline.
 
 ## Visual Demo
 
@@ -117,7 +137,9 @@ git clone https://github.com/xiaojian-fei/paper-to-zh-html.git /path/to/skills/p
 
 ## MCP Server Setup
 
-Point any MCP host at `<REPO_DIR>/scripts/mcp_server.py` (or `paper-to-zh-html-mcp` after `pip install -e .`):
+Point the MCP host at `<REPO_DIR>/scripts/mcp_server.py` using the Python interpreter that has the PDF dependencies. If the skill has a local environment, use the absolute path to `work/.venv/bin/python` in place of `python3`. An editable install also provides `paper-to-zh-html-mcp`.
+
+The `paper_to_zh_html_workflow` prompt accepts `pdf_path`, `out_html`, optional `target_lang` and `mode` (`full`, `quick`, `deep`). When calling tools directly, pass the mode as `draft` to `inspect_pdf`. Set `skip_render=true` for a text-first pass or use `render_pages="1,4-6"` for selected page images. Call `build_html_from_json` with `preview=true` and a separate output path to inspect a partial draft.
 
 ### Claude Code
 ```bash
@@ -176,10 +198,13 @@ uvx --from git+https://github.com/xiaojian-fei/paper-to-zh-html paper-to-zh-html
 
 ## CLI Usage
 
-Every stage script runs standalone with zero MCP server requirement:
+Run these examples from the skill directory. If the local environment is already set up, run `source work/.venv/bin/activate` first. The CLI prepares a draft for the host agent or a human translator. It does not generate translated prose on its own.
 
 ```bash
-python3 scripts/inspect_pdf.py --pdf paper.pdf --out work/paper_slug --dpi 180
+python3 scripts/inspect_pdf.py --pdf paper.pdf --out work/paper_slug --draft full --skip-render
+# The host fills glossary.json and sections/*.json, starting with the abstract.
+python3 scripts/build_html.py --spec work/paper_slug/edition.json --preview --out work/paper_slug/preview.html --review-out preview-review.json
+# Adapt the following pages to the paper. Attach verified assets and complete the draft before final export.
 python3 scripts/extract_tables_and_boxes.py tables --pdf paper.pdf --pages 5-12 --out work/paper_slug/tables_exact.txt
 python3 scripts/extract_tables_and_boxes.py prompts --pdf paper.pdf --pages 20-27 --prefix "Figure " --out work/paper_slug/prompts.json
 python3 scripts/extract_tables_and_boxes.py refs --pdf paper.pdf --start-page 11 --end-page 14 --out work/paper_slug/refs.json
@@ -187,6 +212,8 @@ python3 scripts/crop_and_verify_assets.py auto --pdf paper.pdf --assets work/pap
 python3 scripts/build_html.py --spec work/paper_slug/edition.json --out PAPER_ZH.html --review-out review.json
 python3 scripts/audit_html.py --html PAPER_ZH.html
 ```
+
+To resume, run the preview command again and inspect `translation.sections[].pending` in `work/paper_slug/preview-review.json`. Relative `--review-out` paths resolve next to the spec. The final build rejects blank translation slots in `full` and `deep` mode. Check `translation_flags` in `review.json` against the PDF before signing off.
 
 ---
 

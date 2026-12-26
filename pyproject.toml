@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "paper-to-zh-html"
-version = "1.1.0"
+version = "1.2.0"
 description = "Cross-harness Agent Skill and MCP server to convert academic PDFs into offline interactive HTML reading editions in Chinese (default) or any target language."
 readme = "README.md"
 license = { file = "LICENSE" }

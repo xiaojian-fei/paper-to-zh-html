@@ -34,7 +34,10 @@ def source_note(source: dict | None, *, original_caption_label: str = "Original 
     version = source.get("version")
     if version:
         label += f" · {html.escape(str(version))}"
-    locator = f"{label} · p. {page}"
+    end = source.get("end_page", page)
+    if type(end) is not int or end < page:
+        raise ValueError("Source end page must be at or after the opening page")
+    locator = f"{label} · p. {page}" if end == page else f"{label} · pp. {page}–{end}"
     if url := source.get("pdf_url"):
         try:
             parts = urlsplit(str(url).strip())
@@ -86,3 +89,54 @@ def review_item(anchor: str, target: str, source: dict, reviewed: dict, context_
             else "reviewed"
         ),
     }
+
+
+def translation_flags(original: str, text: str, terms: dict[str, str], lang: str) -> list[str]:
+    """Return review hints, never verdicts. Compare repeated values as well as distinct ones."""
+    import unicodedata
+    from collections import Counter
+
+    def normalize(value: str) -> str:
+        value = unicodedata.normalize("NFKC", value).replace("−", "-")
+        value = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", value)
+        return re.sub(r"\s+", " ", value).strip()
+
+    src, dst = normalize(original), normalize(text)
+    flags = []
+    if src == dst:
+        flags.append("unchanged")
+    number = r"(?<![\dA-Za-z])[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?"
+    for name, pattern in (
+        ("numbers", number),
+        ("citations", r"\[\s*\d+(?:\s*[,–-]\s*\d+)*\s*\]"),
+        ("variables", r"[Α-Ωα-ω]|(?<![a-zA-Z])(?:[A-Za-z]_[a-zA-Z0-9]+|[xyz])(?=[^A-Za-z]|$)"),
+    ):
+        def tokens(value: str) -> Counter:
+            return Counter(re.sub(r"\s", "", token).replace("–", "-") for token in re.findall(pattern, value))
+        if tokens(src) != tokens(dst):
+            flags.append(name)
+    for name, pattern in (("figure", r"(?:\bfig(?:ure)?\.?|图|圖)"), ("table", r"(?:\btable|表)")):
+        ids = pattern + r"\s*([a-z]?\.?\d+(?:\.\d+)*[a-z]?)"
+        if Counter(re.findall(ids, src.lower())) != Counter(re.findall(ids, dst.lower())):
+            flags.append(name + "_refs")
+    units = {"%": "%", "percent": "%", "percentage points": "pp", "个百分点": "pp",
+             "pp": "pp", "ms": "ms", "毫秒": "ms", "s": "s", "seconds": "s", "秒": "s",
+             "min": "min", "minutes": "min", "分钟": "min", "hours": "h", "h": "h", "小时": "h",
+             "GB": "GB", "MB": "MB", "MB/s": "MB/s", "Hz": "Hz", "kHz": "kHz"}
+    unit_pat = "|".join(map(re.escape, sorted(units, key=len, reverse=True)))
+
+    def quantities(value: str) -> Counter:
+        return Counter((n, units[u]) for n, u in re.findall(rf"({number})\s*({unit_pat})(?![A-Za-z])", value))
+
+    if quantities(src) != quantities(dst):
+        flags.append("units")
+    if lang.lower().startswith("zh"):
+        if re.search(r"\b(?:not|never|no|without|cannot)\b|n't\b", src, re.I) and not re.search(r"[不无未非否没勿缺]|並非|無", dst):
+            flags.append("negation")
+        if re.search(r"\b(?:may|might|can|could|suggests?|up to)\b", src, re.I) and not re.search(r"[可能或]|表明|提示|至多|最高|最多|有望", dst):
+            flags.append("claim_strength")
+    for term, preferred in terms.items():
+        if (re.search(r"(?<![a-zA-Z0-9])" + re.escape(term) + r"(?![a-zA-Z0-9])", src, re.I)
+                and preferred.casefold() not in dst.casefold()):
+            flags.append("term:" + term)
+    return flags

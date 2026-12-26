@@ -202,7 +202,7 @@ def extract_prompt_boxes(pdf_path: Path, pages_spec: str, cap_prefix: str, out_p
     allow_opt_ws = cap_prefix.endswith((" ", ".")) or bool(re.search(r"[\u4e00-\u9fff]$", stripped_pref))
     pref_pat = rf"{escaped_pref}\s*" if allow_opt_ws else escaped_pref
     cap_re = re.compile(
-        rf"^({pref_pat}{_PROMPT_ID_SUFFIX})(?:\s*[（(](?:续|續|cont\.?|continued)[）)])?\s*(?:[:：]|\.(?:\s|$|(?=[\u4e00-\u9fff]))|\s+[—–-]\s+)",
+        rf"^({pref_pat}{_PROMPT_ID_SUFFIX})(?:\s*[（(](?:续|續|cont\.?|continued)[）)])?\s*(?:[:：|｜]|\.(?:\s|$|(?=[\u4e00-\u9fff]))|\s+[—–-]\s+)",
         re.IGNORECASE,
     )
     boxes_out: dict[str, dict] = {}

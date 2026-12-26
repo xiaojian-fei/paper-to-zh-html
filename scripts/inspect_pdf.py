@@ -44,8 +44,8 @@ _CJK_ID = r"(?:[0-9一二三四五六七八九十百零〇]+(?:\.[0-9]+)*|[A-Za-
 _CJK_CONT = r"(?:\s*[（(](?:续|續|cont\.?|continued)[）)])?"
 
 CAPTION_RE = re.compile(
-    rf"^((?:(?i:Fig\.)\s*|(?i:Figure|Fig|Table|Algorithm|Box|Listing)\s+){_EN_ID}){_EN_CONT}\s*(?P<en_sep>[:：]|\.(?:\s|$)|\s+[—–-]\s+)"
-    rf"|^((?:图|圖|表|算法|框)\s*{_CJK_ID}){_CJK_CONT}\s*(?P<cjk_sep>[:：]|\.(?:\s|$|(?=[\u4e00-\u9fff]))|\s+[—–-]\s+)"
+    rf"^((?:(?i:Fig\.)\s*|(?i:Figure|Fig|Table|Algorithm|Box|Listing)\s+){_EN_ID}){_EN_CONT}\s*(?P<en_sep>[:：|｜]|\.(?:\s|$)|\s+[—–-]\s+)"
+    rf"|^((?:图|圖|表|算法|框)\s*{_CJK_ID}){_CJK_CONT}\s*(?P<cjk_sep>[:：|｜]|\.(?:\s|$|(?=[\u4e00-\u9fff]))|\s+[—–-]\s+)"
 )
 
 _PROSE_LEAD_RE = re.compile(
@@ -101,14 +101,140 @@ def _prepare_render_dir(pages_dir: Path, pdf_sha256: str, page_count: int, dpi: 
                 old_png.unlink(missing_ok=True)
 
 
-def inspect_pdf(pdf_path: Path, out_dir: Path, dpi: int = 180, skip_render: bool = False) -> dict:
+DRAFT_MODES = ("full", "quick", "deep")
+
+
+def _page_selection(value: str, count: int) -> set[int]:
+    selected = set()
+    for part in value.split(","):
+        match = re.fullmatch(r"(\d+)(?:-(\d+))?", part.strip())
+        if not match:
+            raise ValueError(f"Invalid page selection: {part!r}")
+        first, last = int(match[1]), int(match[2] or match[1])
+        if not 1 <= first <= last <= count:
+            raise ValueError(f"Page selection outside 1..{count}: {part}")
+        selected.update(range(first, last + 1))
+    return selected
+
+
+def _draft_sections(blocks: list[tuple[int, str]], toc: list) -> list[dict]:
+    """Prefer actual outline headings in extraction order. Never discard layout fragments."""
+    headings = {(page, title.casefold().strip()) for level, title, page in toc if level == 1}
+    unnumbered = {"abstract", "references", "bibliography", "acknowledgments", "acknowledgements",
+                  "摘要", "参考文献", "致谢"}
+    sections = []
+    rows = []
+    heading = ""
+    size = 0
+
+    def flush():
+        if rows:
+            sections.append({"heading": heading, "rows": list(rows)})
+            rows.clear()
+
+    for page, text in blocks:
+        title = " ".join(text.split())
+        bare = re.sub(r"^(?:\d+|[A-Z])[.:]?\s+", "", title)
+        is_heading = len(title) <= 160 and (
+            title.casefold() in unnumbered
+            or (page, bare.casefold()) in headings
+            or (page, title.casefold()) in headings
+            or (not headings and re.fullmatch(r"\d{1,2}\.?\s+[A-Z][^.!?]{1,75}", title))
+        )
+        if is_heading or (rows and size + len(text) > 9000):
+            flush()
+            heading = title if is_heading else ""
+            size = 0
+        # Keep the heading in the source inventory. Its translation becomes the section title.
+        kind = "heading" if is_heading else "caption" if CAPTION_RE.match(text) else "text"
+        if kind == "text" and len(text) < 65:
+            kind = "short"
+        # One decision for a run of chart labels, while keeping the original lines visible.
+        if (kind == "short" and rows and rows[-1]["kind"] == "short"
+                and rows[-1]["page"] == page and len(rows[-1]["text"]) < 750):
+            rows[-1]["text"] += "\n" + text
+        else:
+            rows.append({"page": page, "kind": kind, "text": text})
+        size += len(text)
+    flush()
+    return sections
+
+
+def _write_draft(out: Path, summary: dict, blocks: list, mode: str, lang: str) -> dict:
+    sections = _draft_sections(blocks, summary["toc"])
+    if not sections:
+        return {"created": False, "reason": "No selectable text"}
+    entries = []
+    sources = {}
+    number = 0
+
+    def write_new(path: Path, data: dict) -> None:
+        with path.open("x", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+
+    for name in ("original", "sections"):
+        (out / name).mkdir(exist_ok=True)
+    write_new(out / "glossary.json", {"context": "", "terms": {}})
+    for i, sec in enumerate(sections, start=1):
+        sid = f"s{i:03d}"
+        rows = sec["rows"]
+        translations = {}
+        for row in rows:
+            number += 1
+            row["id"] = f"p{number:04d}"
+            translations[row["id"]] = ""
+        original = out / "original" / f"{sid}.json"
+        write_new(original, {"id": sid, **sec})
+        sources[sid] = _file_sha256(original)
+        fragment = f"sections/{sid}.json"
+        write_new(out / fragment, {"id": sid, "translations": translations})
+        entries.append({"id": sid, "file": fragment, "heading": sec["heading"],
+                        "pages": [rows[0]["page"], rows[-1]["page"]]})
+    spec = {
+        "target_lang": lang,
+        "draft": {"pdf_sha256": summary["pdf_sha256"], "mode": mode, "target_lang": lang,
+                  "sources": sources},
+        "sections": entries,
+    }
+    write_new(out / "edition.json", spec)
+    return {"created": True, "spec_path": str(out / "edition.json"), "mode": mode,
+            "sections": len(entries), "units": number}
+
+
+def _existing_draft(out: Path, digest: str, mode: str | None, lang: str) -> dict | None:
+    path = out / "edition.json"
+    if not path.exists():
+        if mode and any((out / p).exists() for p in ("original", "sections", "glossary.json")):
+            raise ValueError("Work files already exist without edition.json. Use a fresh directory.")
+        return None
+    if not mode and not (out / "original").exists():
+        return None
+    info = json.loads(path.read_text(encoding="utf-8")).get("draft", {})
+    if info.get("pdf_sha256") != digest:
+        raise ValueError("This directory contains a different edition. Use a fresh directory.")
+    if mode and (info.get("mode"), info.get("target_lang")) != (mode, lang):
+        raise ValueError("Different draft mode or target language. Use a fresh directory.")
+    return {"created": False, "spec_path": str(path), "mode": info["mode"], "sections": len(info["sources"])}
+
+
+def inspect_pdf(pdf_path: Path, out_dir: Path, dpi: int = 180, skip_render: bool = False,
+                *, draft: str | None = None, target_lang: str = "zh-CN",
+                render_pages: str | None = None) -> dict:
+    if draft is not None and draft not in DRAFT_MODES:
+        raise ValueError(f"Invalid draft mode: {draft}")
+    if skip_render and render_pages is not None:
+        raise ValueError("Choose either skip_render or render_pages")
     pymupdf = require_pymupdf()
     out_dir.mkdir(parents=True, exist_ok=True)
     pages_dir = out_dir / "pages"
     pdf_sha256 = _file_sha256(pdf_path)
 
+    existing = _existing_draft(out_dir, pdf_sha256, draft, target_lang)
+    draft_blocks = []
     with pymupdf.open(pdf_path) as doc:
         page_count = len(doc)
+        selected = _page_selection(render_pages, page_count) if render_pages is not None else None
         if not skip_render:
             _prepare_render_dir(pages_dir, pdf_sha256, page_count, dpi)
 
@@ -132,7 +258,7 @@ def inspect_pdf(pdf_path: Path, out_dir: Path, dpi: int = 180, skip_render: bool
             pno = idx + 1
             pw, ph = float(page.rect.width), float(page.rect.height)
             page_area = max(pw * ph, 1.0)
-            if not skip_render:
+            if not skip_render and (selected is None or pno in selected):
                 pix_path = pages_dir / f"page_{pno:03d}.png"
                 if not pix_path.exists():
                     page.get_pixmap(dpi=dpi, alpha=False).save(pix_path)
@@ -173,14 +299,17 @@ def inspect_pdf(pdf_path: Path, out_dir: Path, dpi: int = 180, skip_render: bool
 
             # Scan line-level captions for accurate bbox & single/two-column classification
             page_caps: list[str] = []
-            td = page.get_text("dict")
+            td = page.get_text("dict", flags=pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES)
             for blk in td.get("blocks", []):
                 if blk.get("type") != 0:
                     continue
+                lines = []
                 for ln in blk.get("lines", []):
                     txt = "".join(s.get("text", "") for s in ln.get("spans", [])).strip()
                     if not txt:
                         continue
+                    if draft and not existing:
+                        lines.append(txt)
                     m = CAPTION_RE.match(txt)
                     if not m:
                         continue
@@ -238,6 +367,8 @@ def inspect_pdf(pdf_path: Path, out_dir: Path, dpi: int = 180, skip_render: bool
                         tables.append(rec)
                     else:
                         others.append(rec)
+                if lines:
+                    draft_blocks.append((pno, "\n".join(lines)))
 
             summary["pages"].append(
                 {
@@ -277,6 +408,10 @@ def inspect_pdf(pdf_path: Path, out_dir: Path, dpi: int = 180, skip_render: bool
         encoding="utf-8",
     )
 
+    draft_info = {}
+    if draft:
+        draft_info = existing or _write_draft(out_dir, summary, draft_blocks, draft, target_lang)
+        print(f"Draft: {json.dumps(draft_info, ensure_ascii=False)}")
     line_count = len(text_out.read_text("utf-8").splitlines())
     print(f"PDF: {pdf_path.name} ({page_count} pages)")
     print(f"Written: {text_out} ({line_count} lines, {total_chars} chars)")
@@ -291,6 +426,7 @@ def inspect_pdf(pdf_path: Path, out_dir: Path, dpi: int = 180, skip_render: bool
     if not skip_render:
         print(f"Page PNGs rendered at {dpi} DPI -> {pages_dir} ({len(rendered_pages)} files)")
     return {
+        **({"draft": draft_info} if draft else {}),
         "pdf": str(pdf_path),
         "pdf_sha256": pdf_sha256,
         "page_count": page_count,
@@ -317,8 +453,15 @@ def main() -> None:
     ap.add_argument("--out", required=True, type=Path, help="Output inspection workspace directory")
     ap.add_argument("--dpi", type=int, default=180, help="DPI for page PNG previews (default: 180)")
     ap.add_argument("--skip-render", action="store_true", help="Only extract text & JSON without rendering page PNGs")
+    ap.add_argument("--render-pages", help="Only render these 1-based pages, e.g. 1,4-6")
+    ap.add_argument("--draft", choices=DRAFT_MODES, help="Initialize or resume a translation workspace")
+    ap.add_argument("--target-lang", default="zh-CN", help="Draft target language (default zh-CN)")
     args = ap.parse_args()
-    inspect_pdf(args.pdf.resolve(), args.out.resolve(), dpi=args.dpi, skip_render=args.skip_render)
+    try:
+        inspect_pdf(args.pdf.resolve(), args.out.resolve(), dpi=args.dpi, skip_render=args.skip_render,
+                    draft=args.draft, target_lang=args.target_lang, render_pages=args.render_pages)
+    except ValueError as exc:
+        ap.error(str(exc))
 
 
 if __name__ == "__main__":
